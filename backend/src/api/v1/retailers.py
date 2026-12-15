@@ -1,9 +1,9 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
 from src.core.security import get_current_distributor
 from src.models.base import utc_now
@@ -17,21 +17,9 @@ router = APIRouter(
     tags=["Retailers"],
 )
 
-DUPLICATE_PHONE_CONSTRAINT = "uq_retailer_distributor_phone"
-
-
-def _commit_or_409(session: Session) -> None:
-    """Commit; turn a duplicate-phone violation into 409, re-raise anything else."""
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        if DUPLICATE_PHONE_CONSTRAINT in str(exc.orig):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A retailer with this phone number already exists",
-            ) from exc
-        raise
+DUPLICATE_PHONE = {
+    "uq_retailer_distributor_phone": "A retailer with this phone number already exists",
+}
 
 
 def _get_scoped_retailer(
@@ -68,7 +56,7 @@ def create_retailer(
     )
 
     session.add(retailer)
-    _commit_or_409(session)
+    commit_or_409(session, DUPLICATE_PHONE)
     session.refresh(retailer)
 
     return retailer
@@ -122,7 +110,7 @@ def update_retailer(
     retailer.updated_at = utc_now()
 
     session.add(retailer)
-    _commit_or_409(session)
+    commit_or_409(session, DUPLICATE_PHONE)
     session.refresh(retailer)
 
     return retailer
