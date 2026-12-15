@@ -15,6 +15,7 @@ from src.schemas.inventory import (
     InventoryRead,
     InventoryUpdate,
 )
+from src.models.stock_movement import MovementType
 from src.services.inventory_service import InsufficientStockError, apply_stock_change
 
 
@@ -114,7 +115,11 @@ def create_inventory(
     # Opening stock goes through the ledger like any other change.
     if inventory_in.available_quantity > 0:
         apply_stock_change(
-            session, inventory, inventory_in.available_quantity, "Initial stock"
+            session,
+            inventory,
+            inventory_in.available_quantity,
+            "Initial stock",
+            MovementType.STOCK_IN,
         )
 
     commit_or_409(session, CREATE_CONFLICTS)
@@ -212,7 +217,11 @@ def adjust_stock(
 
     try:
         apply_stock_change(
-            session, inventory, adjustment_in.quantity_delta, adjustment_in.reason
+            session,
+            inventory,
+            adjustment_in.quantity_delta,
+            adjustment_in.reason,
+            adjustment_in.movement_type,
         )
     except InsufficientStockError as exc:
         session.rollback()

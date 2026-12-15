@@ -1,6 +1,15 @@
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
+
+from src.services.exceptions import (
+    ConflictError,
+    InvalidInputError,
+    NotFoundError,
+    PermissionDeniedError,
+    ServiceError,
+)
 
 
 def commit_or_409(session: Session, conflicts: dict[str, str]) -> None:
@@ -20,3 +29,26 @@ def commit_or_409(session: Session, conflicts: dict[str, str]) -> None:
                     detail=detail,
                 ) from exc
         raise
+
+
+SERVICE_ERROR_STATUS: dict[type[ServiceError], int] = {
+    NotFoundError: status.HTTP_404_NOT_FOUND,
+    InvalidInputError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ConflictError: status.HTTP_409_CONFLICT,
+    PermissionDeniedError: status.HTTP_403_FORBIDDEN,
+}
+
+
+async def service_error_handler(request: Request, exc: ServiceError) -> JSONResponse:
+    """
+    Turn a business-rule error from a service into an HTTP response:
+    {"detail": {"code": ..., "message": ..., **details}}.
+    """
+    status_code = next(
+        (code for cls, code in SERVICE_ERROR_STATUS.items() if isinstance(exc, cls)),
+        status.HTTP_400_BAD_REQUEST,
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content={"detail": {"code": exc.code, "message": exc.message, **exc.details}},
+    )

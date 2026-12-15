@@ -1,4 +1,5 @@
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 
 from sqlmodel import Session, create_engine
 
@@ -15,3 +16,16 @@ engine = create_engine(
 def get_session() -> Generator[Session, None, None]:
     with Session(engine) as session:
         yield session
+
+@contextmanager
+def atomic(session: Session) -> Iterator[None]:
+    """
+    Run a block as one transaction: commit if it completes, roll back
+    everything if it raises. Row locks taken inside are held until then.
+    """
+    try:
+        yield
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise

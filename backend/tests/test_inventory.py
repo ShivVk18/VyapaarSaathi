@@ -5,7 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import select
 
-from src.models.inventory_adjustment import InventoryAdjustment
+from src.models.inventory import Inventory
+from src.models.stock_movement import StockMovement
 from tests.conftest import make_product
 
 
@@ -35,13 +36,15 @@ def adjust(client, headers, inventory_id, delta, reason="Test"):
     )
 
 
-def ledger(session, inventory_id: str) -> list[tuple[Decimal, Decimal, str]]:
+def ledger(session, inventory_id: str) -> list[tuple[str, Decimal, str]]:
+    """Stock movements for the inventory row's product, oldest first."""
+    product_id = session.get(Inventory, UUID(inventory_id)).product_id
     rows = session.exec(
-        select(InventoryAdjustment)
-        .where(InventoryAdjustment.inventory_id == UUID(inventory_id))
-        .order_by(InventoryAdjustment.created_at)
+        select(StockMovement)
+        .where(StockMovement.product_id == product_id)
+        .order_by(StockMovement.created_at)
     ).all()
-    return [(r.quantity_delta, r.resulting_quantity, r.reason) for r in rows]
+    return [(r.movement_type.value, r.quantity, r.reason) for r in rows]
 
 
 # --- creation -----------------------------------------------------------------
@@ -54,7 +57,7 @@ def test_create_inventory(client, session, headers, product):
     assert body["available_quantity"] == "100.500"  # Decimal, Numeric(14, 3)
     assert body["reserved_quantity"] == "0.000"
     assert ledger(session, body["id"]) == [
-        (Decimal("100.500"), Decimal("100.500"), "Initial stock")
+        ("STOCK_IN", Decimal("100.500"), "Initial stock")
     ]
 
 
@@ -110,7 +113,12 @@ def test_create_for_inactive_product_rejected(client, headers, product):
 def test_stock_increase_and_decrease(client, session, headers, product):
     inv = create(client, headers, product["id"], "100")
 
-    up = adjust(client, headers, inv["id"], "25.250", "Received shipment")
+    up = client.post(
+        f"{URL}{inv['id']}/adjust",
+        json={"quantity_delta": "25.250", "reason": "Received shipment",
+              "movement_type": "STOCK_IN"},
+        headers=headers,
+    )
     assert up.status_code == 200
     assert up.json()["available_quantity"] == "125.250"
 
@@ -119,9 +127,9 @@ def test_stock_increase_and_decrease(client, session, headers, product):
     assert down.json()["available_quantity"] == "0.000"  # exactly zero is allowed
 
     assert ledger(session, inv["id"]) == [
-        (Decimal("100.000"), Decimal("100.000"), "Initial stock"),
-        (Decimal("25.250"), Decimal("125.250"), "Received shipment"),
-        (Decimal("-125.250"), Decimal("0.000"), "Damaged in storage"),
+        ("STOCK_IN", Decimal("100.000"), "Initial stock"),
+        ("STOCK_IN", Decimal("25.250"), "Received shipment"),
+        ("ADJUSTMENT", Decimal("-125.250"), "Damaged in storage"),
     ]
 
 
@@ -146,6 +154,8 @@ def test_negative_stock_prevented(client, session, headers, product):
         {"quantity_delta": "5"},
         {"quantity_delta": "1.0001", "reason": "x"},
         {"quantity_delta": "5", "reason": "x", "reserved_quantity": "1"},
+        {"quantity_delta": "-5", "reason": "x", "movement_type": "STOCK_IN"},
+        {"quantity_delta": "5", "reason": "x", "movement_type": "RESERVED"},
     ],
 )
 def test_adjust_rejects_invalid_input(client, headers, product, body):
@@ -175,7 +185,7 @@ def test_patch_sets_stock_count_and_records_difference(client, session, headers,
     assert body["available_quantity"] == "93.000"
     assert body["updated_at"] > inv["updated_at"]
     assert ledger(session, inv["id"])[-1] == (
-        Decimal("-7.000"), Decimal("93.000"), "Stock-take"
+        "ADJUSTMENT", Decimal("-7.000"), "Stock-take"
     )
 
 
