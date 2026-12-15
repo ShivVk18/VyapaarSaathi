@@ -1,0 +1,26 @@
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: vyapaar-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: vyapaar_user
+      POSTGRES_PASSWORD: local_dev_password
+      POSTGRES_DB: vyapaar_db
+
+    ports:
+      - "5433:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vyapaar_user -d vyapaar_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
