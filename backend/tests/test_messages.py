@@ -8,7 +8,7 @@ from src.models.message import MessageProcessingStatus as P
 from src.models.user import UserRole
 from src.services import message_service
 from src.services.exceptions import ConflictError
-from tests.conftest import make_retailer, make_user
+from tests.conftest import auth_headers, make_retailer, make_user
 
 
 CONV = "/api/v1/conversations/"
@@ -103,7 +103,7 @@ def test_duplicate_external_message_id(client, staff_headers, other_headers, ses
 
     # ...but not other tenants.
     owner = make_user(session, other_headers["X-Distributor-ID"], UserRole.OWNER)
-    foreign = {**other_headers, "X-User-ID": str(owner.id)}
+    foreign = auth_headers(session, owner)
     foreign_retailer = make_retailer(client, foreign)
     foreign_conv = client.post(CONV, json={"retailer_id": foreign_retailer["id"]}, headers=foreign).json()
     assert post(client, foreign, foreign_conv["id"], external_message_id="wamid-dup").status_code == 201

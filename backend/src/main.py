@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from src.api.v1.approvals import router as approvals_router
+from src.api.v1.auth import router as auth_router
 from src.api.v1.categories import router as categories_router
 from src.api.v1.conversations import router as conversations_router
 from src.api.v1.credit_ledger import router as credit_ledger_router
@@ -27,6 +28,7 @@ app.add_exception_handler(ServiceError, service_error_handler)
 app.add_middleware(RequestContextMiddleware)
 
 for router in (
+    auth_router,
     distributor_router,
     retailers_router,
     categories_router,

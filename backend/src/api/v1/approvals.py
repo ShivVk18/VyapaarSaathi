@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlmodel import Session, select
 
 from src.core.database import get_session
-from src.core.security import get_current_distributor, get_current_user
+from src.core.permissions import P
+from src.core.security import get_current_active_user, get_current_distributor, require_permissions
 from src.models.approval import Approval, ApprovalStatus
 from src.models.distributor import Distributor
 from src.models.user import User
@@ -19,10 +20,10 @@ router = APIRouter(
 )
 
 
-@router.post("/", response_model=ApprovalRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=ApprovalRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.APPROVALS_REQUEST))])
 def request_approval(
     approval_in: ApprovalCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """Moves a RECEIVED order to PENDING_APPROVAL. Any user of the distributor."""
@@ -35,7 +36,7 @@ def request_approval(
     )
 
 
-@router.get("/", response_model=list[ApprovalRead])
+@router.get("/", response_model=list[ApprovalRead], dependencies=[Depends(require_permissions(P.APPROVALS_READ))])
 def list_approvals(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -63,7 +64,7 @@ def list_approvals(
     return session.exec(statement).all()
 
 
-@router.get("/{approval_id}", response_model=ApprovalRead)
+@router.get("/{approval_id}", response_model=ApprovalRead, dependencies=[Depends(require_permissions(P.APPROVALS_READ))])
 def get_approval(
     approval_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -80,10 +81,10 @@ def get_approval(
     return approval
 
 
-@router.post("/{approval_id}/approve", response_model=ApprovalRead)
+@router.post("/{approval_id}/approve", response_model=ApprovalRead, dependencies=[Depends(require_permissions(P.APPROVALS_DECIDE))])
 def approve(
     approval_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """
@@ -93,10 +94,10 @@ def approve(
     return approval_service.approve(session, user.distributor_id, approval_id, user=user)
 
 
-@router.post("/{approval_id}/reject", response_model=ApprovalRead)
+@router.post("/{approval_id}/reject", response_model=ApprovalRead, dependencies=[Depends(require_permissions(P.APPROVALS_DECIDE))])
 def reject(
     approval_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """OWNER only. The order becomes REJECTED."""

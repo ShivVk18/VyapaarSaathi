@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlmodel import Session, select
 
 from src.core.database import get_session
-from src.core.security import get_current_distributor, get_current_user
+from src.core.permissions import P
+from src.core.security import get_current_active_user, get_current_distributor, require_permissions
 from src.models.conversation import Conversation, ConversationStatus
 from src.models.distributor import Distributor
 from src.models.user import User
@@ -28,10 +29,10 @@ router = APIRouter(
 )
 
 
-@router.post("/", response_model=ConversationRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=ConversationRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))])
 def create_conversation(
     conversation_in: ConversationCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """409 OPEN_CONVERSATION_EXISTS if the retailer already has an open one."""
@@ -45,7 +46,7 @@ def create_conversation(
     )
 
 
-@router.get("/", response_model=list[ConversationRead])
+@router.get("/", response_model=list[ConversationRead], dependencies=[Depends(require_permissions(P.CONVERSATIONS_READ))])
 def list_conversations(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -78,7 +79,7 @@ def list_conversations(
     return session.exec(statement).all()
 
 
-@router.get("/{conversation_id}", response_model=ConversationRead)
+@router.get("/{conversation_id}", response_model=ConversationRead, dependencies=[Depends(require_permissions(P.CONVERSATIONS_READ))])
 def get_conversation(
     conversation_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -87,11 +88,11 @@ def get_conversation(
     return conversation_service.get_conversation(session, distributor.id, conversation_id)
 
 
-@router.patch("/{conversation_id}", response_model=ConversationRead)
+@router.patch("/{conversation_id}", response_model=ConversationRead, dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))])
 def update_conversation(
     conversation_id: UUID,
     conversation_in: ConversationUpdate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     return conversation_service.update_conversation(
@@ -102,11 +103,11 @@ def update_conversation(
     )
 
 
-@router.post("/{conversation_id}/assign", response_model=ConversationRead)
+@router.post("/{conversation_id}/assign", response_model=ConversationRead, dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))])
 def assign_conversation(
     conversation_id: UUID,
     assign_in: ConversationAssign,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """OWNER: assign anyone or unassign. STAFF: claim or release only for themselves."""
@@ -120,11 +121,11 @@ def assign_conversation(
     )
 
 
-@router.post("/{conversation_id}/handoff", response_model=ConversationRead)
+@router.post("/{conversation_id}/handoff", response_model=ConversationRead, dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))])
 def handoff_conversation(
     conversation_id: UUID,
     handoff_in: ConversationHandoff,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """Take the conversation from the AI agent. Assignee defaults to the caller."""
@@ -138,11 +139,11 @@ def handoff_conversation(
     )
 
 
-@router.post("/{conversation_id}/resume-ai", response_model=ConversationRead)
+@router.post("/{conversation_id}/resume-ai", response_model=ConversationRead, dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))])
 def resume_ai(
     conversation_id: UUID,
     body: ConversationStatusReason | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     """Return a handed-off conversation to the AI agent. Assignee or OWNER only."""
@@ -155,11 +156,11 @@ def resume_ai(
     )
 
 
-@router.post("/{conversation_id}/close", response_model=ConversationRead)
+@router.post("/{conversation_id}/close", response_model=ConversationRead, dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))])
 def close_conversation(
     conversation_id: UUID,
     body: ConversationStatusReason | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     return conversation_service.close(
@@ -171,7 +172,7 @@ def close_conversation(
     )
 
 
-@router.get("/{conversation_id}/events", response_model=list[ConversationEventRead])
+@router.get("/{conversation_id}/events", response_model=list[ConversationEventRead], dependencies=[Depends(require_permissions(P.CONVERSATIONS_READ))])
 def list_conversation_events(
     conversation_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -187,11 +188,12 @@ def list_conversation_events(
     "/{conversation_id}/messages",
     response_model=MessageRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permissions(P.CONVERSATIONS_PARTICIPATE))],
 )
 def create_message(
     conversation_id: UUID,
     message_in: MessageCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     return message_service.create_message(
@@ -199,7 +201,7 @@ def create_message(
     )
 
 
-@router.get("/{conversation_id}/messages", response_model=list[MessageRead])
+@router.get("/{conversation_id}/messages", response_model=list[MessageRead], dependencies=[Depends(require_permissions(P.CONVERSATIONS_READ))])
 def list_messages(
     conversation_id: UUID,
     skip: int = Query(default=0, ge=0),

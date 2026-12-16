@@ -6,7 +6,8 @@ from sqlmodel import Session, select
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
 from src.core.request_context import Actor
-from src.core.security import get_actor, get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_actor, get_current_distributor, require_permissions
 from src.models.distributor import Distributor
 from src.models.inventory import Inventory
 from src.models.product import Product
@@ -99,7 +100,7 @@ def _require_active_product(
         )
 
 
-@router.post("/", response_model=InventoryRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=InventoryRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.INVENTORY_WRITE))])
 def create_inventory(
     inventory_in: InventoryCreate,
     actor: Actor = Depends(get_actor),
@@ -131,7 +132,7 @@ def create_inventory(
     return inventory
 
 
-@router.get("/", response_model=list[InventoryRead])
+@router.get("/", response_model=list[InventoryRead], dependencies=[Depends(require_permissions(P.INVENTORY_READ))])
 def list_inventory(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -149,7 +150,7 @@ def list_inventory(
     return session.exec(statement).all()
 
 
-@router.get("/product/{product_id}", response_model=InventoryRead)
+@router.get("/product/{product_id}", response_model=InventoryRead, dependencies=[Depends(require_permissions(P.INVENTORY_READ))])
 def get_inventory_for_product(
     product_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -170,7 +171,7 @@ def get_inventory_for_product(
     return inventory
 
 
-@router.get("/{inventory_id}", response_model=InventoryRead)
+@router.get("/{inventory_id}", response_model=InventoryRead, dependencies=[Depends(require_permissions(P.INVENTORY_READ))])
 def get_inventory(
     inventory_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -179,7 +180,7 @@ def get_inventory(
     return _get_scoped_inventory(session, distributor.id, inventory_id)
 
 
-@router.patch("/{inventory_id}", response_model=InventoryRead)
+@router.patch("/{inventory_id}", response_model=InventoryRead, dependencies=[Depends(require_permissions(P.INVENTORY_WRITE))])
 def set_stock_count(
     inventory_id: UUID,
     inventory_in: InventoryUpdate,
@@ -207,7 +208,7 @@ def set_stock_count(
     return inventory
 
 
-@router.post("/{inventory_id}/adjust", response_model=InventoryRead)
+@router.post("/{inventory_id}/adjust", response_model=InventoryRead, dependencies=[Depends(require_permissions(P.INVENTORY_WRITE))])
 def adjust_stock(
     inventory_id: UUID,
     adjustment_in: InventoryAdjust,

@@ -5,7 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from src.models.user import UserRole
-from tests.conftest import make_retailer, make_user
+from tests.conftest import auth_headers, make_retailer, make_user
 
 
 URL = "/api/v1/conversations/"
@@ -47,14 +47,14 @@ def conversation(client, staff_headers, retailer) -> dict:
 @pytest.fixture()
 def second_staff_headers(session, headers) -> dict:
     user = make_user(session, headers["X-Distributor-ID"], UserRole.STAFF)
-    return {**headers, "X-User-ID": str(user.id)}
+    return auth_headers(session, user)
 
 
 @pytest.fixture()
 def foreign_headers(session, other_headers) -> dict:
     """An OWNER of an unrelated distributor."""
     user = make_user(session, other_headers["X-Distributor-ID"], UserRole.OWNER)
-    return {**other_headers, "X-User-ID": str(user.id)}
+    return auth_headers(session, user)
 
 
 # --- creation ---------------------------------------------------------------
@@ -77,8 +77,8 @@ def test_create_rejects_client_distributor_and_status(client, staff_headers, ret
         assert create(client, staff_headers, retailer["id"], **extra).status_code == 422
 
 
-def test_create_requires_user(client, headers, retailer):
-    assert create(client, headers, retailer["id"]).status_code == 422  # X-User-ID missing
+def test_create_requires_authentication(client, headers, retailer):
+    assert create(client, {}, retailer["id"]).status_code == 401
 
 
 def test_one_open_conversation_per_retailer(client, staff_headers, retailer, conversation):
@@ -94,8 +94,8 @@ def test_create_for_other_tenants_retailer(client, foreign_headers, retailer):
     assert code(response) == "RETAILER_NOT_FOUND"
 
 
-def test_create_for_inactive_retailer(client, staff_headers, retailer):
-    client.delete(f"/api/v1/retailers/{retailer['id']}", headers=staff_headers)
+def test_create_for_inactive_retailer(client, owner_headers, staff_headers, retailer):
+    client.delete(f"/api/v1/retailers/{retailer['id']}", headers=owner_headers)
     response = create(client, staff_headers, retailer["id"])
     assert response.status_code == 422
     assert code(response) == "RETAILER_INACTIVE"
@@ -195,7 +195,7 @@ def test_staff_can_only_claim_for_self(client, staff_headers, second_staff_heade
     response = client.post(f"{URL}{cid}/assign", json={"user_id": second_staff_headers["X-User-ID"]},
                            headers=staff_headers)
     assert response.status_code == 403
-    assert code(response) == "OWNER_REQUIRED"
+    assert code(response) == "PERMISSION_DENIED"
 
     response = client.post(f"{URL}{cid}/assign", json={"user_id": staff_headers["X-User-ID"]},
                            headers=staff_headers)

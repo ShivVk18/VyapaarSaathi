@@ -30,9 +30,10 @@ def test_create_rejects_client_distributor_id(client, headers):
     assert response.status_code == 422
 
 
-def test_create_requires_existing_distributor(client):
+def test_create_requires_authentication(client):
+    # A tenant header alone is no longer a credential.
     response = client.post(URL, json=PAYLOAD, headers={"X-Distributor-ID": str(uuid4())})
-    assert response.status_code == 404
+    assert response.status_code == 401
 
 
 def test_create_rejects_blank_name(client, headers):

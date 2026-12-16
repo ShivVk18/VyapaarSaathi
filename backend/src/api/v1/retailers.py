@@ -6,11 +6,14 @@ from sqlmodel import Session, select
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
 from src.core.request_context import Actor
-from src.core.security import get_actor, get_current_distributor
+from src.core.permissions import P, has_permission
+from src.core.security import get_actor, get_current_active_user, get_current_distributor, require_permissions
 from src.models.base import utc_now
 from src.models.distributor import Distributor
 from src.models.retailer import Retailer
+from src.models.user import User
 from src.schemas.retailer import RetailerCreate, RetailerRead, RetailerUpdate
+from src.services.exceptions import PermissionDeniedError
 from src.services.audit_service import audit, changes, snapshot
 from src.services.event_service import record_domain_event
 
@@ -25,6 +28,16 @@ AUDITED_FIELDS = ("name", "phone", "address", "credit_limit", "is_active")
 DUPLICATE_PHONE = {
     "uq_retailer_distributor_phone": "A retailer with this phone number already exists",
 }
+
+
+def _require_credit_permission(user: User, fields_set: set[str]) -> None:
+    """credit_limit is financial: only roles with retailers:credit may set it."""
+    if "credit_limit" in fields_set and not has_permission(user, P.RETAILERS_CREDIT):
+        raise PermissionDeniedError(
+            "PERMISSION_DENIED",
+            "You do not have permission to set a credit limit",
+            required_permissions=[P.RETAILERS_CREDIT.value],
+        )
 
 
 def _get_scoped_retailer(
@@ -49,13 +62,15 @@ def _get_scoped_retailer(
     return retailer
 
 
-@router.post("/", response_model=RetailerRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=RetailerRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.RETAILERS_WRITE))])
 def create_retailer(
     retailer_in: RetailerCreate,
+    user: User = Depends(get_current_active_user),
     actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
+    _require_credit_permission(user, retailer_in.model_fields_set)
     retailer = Retailer(
         **retailer_in.model_dump(),
         distributor_id=distributor.id,
@@ -73,7 +88,7 @@ def create_retailer(
     return retailer
 
 
-@router.get("/", response_model=list[RetailerRead])
+@router.get("/", response_model=list[RetailerRead], dependencies=[Depends(require_permissions(P.RETAILERS_READ))])
 def list_retailers(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -95,7 +110,7 @@ def list_retailers(
     return session.exec(statement).all()
 
 
-@router.get("/{retailer_id}", response_model=RetailerRead)
+@router.get("/{retailer_id}", response_model=RetailerRead, dependencies=[Depends(require_permissions(P.RETAILERS_READ))])
 def get_retailer(
     retailer_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -104,10 +119,11 @@ def get_retailer(
     return _get_scoped_retailer(session, distributor.id, retailer_id)
 
 
-@router.patch("/{retailer_id}", response_model=RetailerRead)
+@router.patch("/{retailer_id}", response_model=RetailerRead, dependencies=[Depends(require_permissions(P.RETAILERS_WRITE))])
 def update_retailer(
     retailer_id: UUID,
     retailer_in: RetailerUpdate,
+    user: User = Depends(get_current_active_user),
     actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
@@ -117,6 +133,7 @@ def update_retailer(
     updates = retailer_in.model_dump(exclude_unset=True)
     if not updates:
         return retailer
+    _require_credit_permission(user, set(updates))
 
     before = snapshot(retailer, AUDITED_FIELDS)
     retailer.sqlmodel_update(updates)
@@ -133,7 +150,7 @@ def update_retailer(
     return retailer
 
 
-@router.delete("/{retailer_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{retailer_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permissions(P.RETAILERS_DELETE))])
 def delete_retailer(
     retailer_id: UUID,
     actor: Actor = Depends(get_actor),

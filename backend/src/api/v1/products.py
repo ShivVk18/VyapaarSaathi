@@ -6,7 +6,8 @@ from sqlmodel import Session, select
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
 from src.core.request_context import Actor
-from src.core.security import get_actor, get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_actor, get_current_distributor, require_permissions
 from src.models.base import utc_now
 from src.models.category import Category
 from src.models.distributor import Distributor
@@ -82,7 +83,7 @@ def _require_active_category(
         )
 
 
-@router.post("/", response_model=ProductRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=ProductRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.CATALOG_WRITE))])
 def create_product(
     product_in: ProductCreate,
     actor: Actor = Depends(get_actor),
@@ -105,7 +106,7 @@ def create_product(
     return product
 
 
-@router.get("/", response_model=list[ProductRead])
+@router.get("/", response_model=list[ProductRead], dependencies=[Depends(require_permissions(P.CATALOG_READ))])
 def list_products(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -131,7 +132,7 @@ def list_products(
     return session.exec(statement).all()
 
 
-@router.get("/{product_id}", response_model=ProductRead)
+@router.get("/{product_id}", response_model=ProductRead, dependencies=[Depends(require_permissions(P.CATALOG_READ))])
 def get_product(
     product_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -140,7 +141,7 @@ def get_product(
     return _get_scoped_product(session, distributor.id, product_id)
 
 
-@router.patch("/{product_id}", response_model=ProductRead)
+@router.patch("/{product_id}", response_model=ProductRead, dependencies=[Depends(require_permissions(P.CATALOG_WRITE))])
 def update_product(
     product_id: UUID,
     product_in: ProductUpdate,
@@ -174,7 +175,7 @@ def update_product(
     return product
 
 
-@router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permissions(P.CATALOG_WRITE))])
 def delete_product(
     product_id: UUID,
     actor: Actor = Depends(get_actor),

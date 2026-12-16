@@ -5,7 +5,8 @@ from sqlmodel import Session, select
 
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_current_distributor, require_permissions
 from src.models.base import utc_now
 from src.models.distributor import Distributor
 from src.models.product import Product
@@ -62,6 +63,7 @@ def _get_scoped_pricing(
     "/",
     response_model=RetailerPricingRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permissions(P.PRICING_WRITE))],
 )
 def create_retailer_pricing(
     pricing_in: RetailerPricingCreate,
@@ -95,7 +97,7 @@ def create_retailer_pricing(
     return pricing
 
 
-@router.get("/", response_model=list[RetailerPricingRead])
+@router.get("/", response_model=list[RetailerPricingRead], dependencies=[Depends(require_permissions(P.PRICING_READ))])
 def list_retailer_pricing(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -119,7 +121,7 @@ def list_retailer_pricing(
     return session.exec(statement).all()
 
 
-@router.get("/effective", response_model=EffectivePriceRead)
+@router.get("/effective", response_model=EffectivePriceRead, dependencies=[Depends(require_permissions(P.PRICING_READ))])
 def get_effective_retailer_price(
     retailer_id: UUID,
     product_id: UUID,
@@ -147,7 +149,7 @@ def get_effective_retailer_price(
     )
 
 
-@router.get("/retailer/{retailer_id}", response_model=list[RetailerPricingRead])
+@router.get("/retailer/{retailer_id}", response_model=list[RetailerPricingRead], dependencies=[Depends(require_permissions(P.PRICING_READ))])
 def list_pricing_for_retailer(
     retailer_id: UUID,
     skip: int = Query(default=0, ge=0),
@@ -172,7 +174,7 @@ def list_pricing_for_retailer(
     return session.exec(statement).all()
 
 
-@router.get("/{pricing_id}", response_model=RetailerPricingRead)
+@router.get("/{pricing_id}", response_model=RetailerPricingRead, dependencies=[Depends(require_permissions(P.PRICING_READ))])
 def get_retailer_pricing(
     pricing_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -181,7 +183,7 @@ def get_retailer_pricing(
     return _get_scoped_pricing(session, distributor.id, pricing_id)
 
 
-@router.patch("/{pricing_id}", response_model=RetailerPricingRead)
+@router.patch("/{pricing_id}", response_model=RetailerPricingRead, dependencies=[Depends(require_permissions(P.PRICING_WRITE))])
 def update_retailer_pricing(
     pricing_id: UUID,
     pricing_in: RetailerPricingUpdate,
@@ -200,7 +202,7 @@ def update_retailer_pricing(
     return pricing
 
 
-@router.delete("/{pricing_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{pricing_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permissions(P.PRICING_WRITE))])
 def delete_retailer_pricing(
     pricing_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),

@@ -1,9 +1,9 @@
 """
 Audit logs, domain events and outbox, all scoped to the caller's distributor.
 
-  /audit-logs   OWNER only, read-only.
-  /events       any active user of the distributor, read-only.
-  /outbox       OWNER only. Read, plus retry of FAILED events.
+  /audit-logs   audit:read (OWNER), read-only.
+  /events       events:read (OWNER, STAFF), read-only.
+  /outbox       outbox:manage (OWNER). Read, plus retry of FAILED events.
 
 There are no update or delete routes. Audit logs and domain events are
 also immutable in the database.
@@ -17,7 +17,8 @@ from sqlmodel import Session, select
 
 from src.core.database import get_session
 from src.core.request_context import Actor
-from src.core.security import get_current_user, require_owner
+from src.core.permissions import P
+from src.core.security import require_permissions
 from src.models.audit_log import ActorType, AuditLog
 from src.models.domain_event import DomainEvent
 from src.models.outbox_event import OutboxEvent, OutboxStatus
@@ -46,7 +47,7 @@ def list_audit_logs(
     correlation_id: str | None = Query(default=None, max_length=100),
     created_after: datetime | None = Query(default=None),
     created_before: datetime | None = Query(default=None),
-    owner: User = Depends(require_owner),
+    owner: User = Depends(require_permissions(P.AUDIT_READ)),
     session: Session = Depends(get_session),
 ):
     """Newest first."""
@@ -78,7 +79,7 @@ def list_audit_logs(
 @audit_router.get("/{audit_id}", response_model=AuditLogRead)
 def get_audit_log(
     audit_id: UUID,
-    owner: User = Depends(require_owner),
+    owner: User = Depends(require_permissions(P.AUDIT_READ)),
     session: Session = Depends(get_session),
 ):
     entry = session.exec(
@@ -103,7 +104,7 @@ def list_events(
     correlation_id: str | None = Query(default=None, max_length=100),
     occurred_after: datetime | None = Query(default=None),
     occurred_before: datetime | None = Query(default=None),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permissions(P.EVENTS_READ)),
     session: Session = Depends(get_session),
 ):
     """Newest first."""
@@ -133,7 +134,7 @@ def list_events(
 @events_router.get("/{event_id}", response_model=DomainEventRead)
 def get_event(
     event_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permissions(P.EVENTS_READ)),
     session: Session = Depends(get_session),
 ):
     event = session.exec(
@@ -154,7 +155,7 @@ def list_outbox(
     limit: int = Query(default=50, ge=1, le=200),
     status_filter: OutboxStatus | None = Query(default=None, alias="status"),
     event_type: str | None = Query(default=None, max_length=100),
-    owner: User = Depends(require_owner),
+    owner: User = Depends(require_permissions(P.OUTBOX_MANAGE)),
     session: Session = Depends(get_session),
 ):
     """Newest first. Filter status=FAILED to find events needing attention."""
@@ -174,7 +175,7 @@ def list_outbox(
 @outbox_router.get("/{event_id}", response_model=OutboxEventRead)
 def get_outbox_event(
     event_id: UUID,
-    owner: User = Depends(require_owner),
+    owner: User = Depends(require_permissions(P.OUTBOX_MANAGE)),
     session: Session = Depends(get_session),
 ):
     event = session.exec(
@@ -190,7 +191,7 @@ def get_outbox_event(
 @outbox_router.post("/{event_id}/retry", response_model=OutboxEventRead)
 def retry_outbox_event(
     event_id: UUID,
-    owner: User = Depends(require_owner),
+    owner: User = Depends(require_permissions(P.OUTBOX_MANAGE)),
     session: Session = Depends(get_session),
 ):
     """Manual recovery: re-queue a FAILED event with a fresh attempt budget. Audited."""

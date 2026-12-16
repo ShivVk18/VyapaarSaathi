@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 
 from src.models.user import UserRole
-from tests.conftest import balance_of, make_user, stock_of
+from tests.conftest import auth_headers, balance_of, make_user, stock_of
 
 
 URL = "/api/v1/approvals/"
@@ -48,17 +48,19 @@ def test_request_approval(client, staff_headers, over_limit_order):
     assert order_status(client, staff_headers, over_limit_order["id"]) == "PENDING_APPROVAL"
 
 
-def test_request_requires_known_user(client, headers, over_limit_order):
-    assert request(client, headers, over_limit_order["id"]).status_code == 422  # header missing
-    bad = {**headers, "X-User-ID": str(uuid4())}
+def test_request_requires_authentication(client, headers, over_limit_order):
+    assert request(client, {}, over_limit_order["id"]).status_code == 401
+    bad = {"Authorization": "Bearer not-a-jwt"}
     assert request(client, bad, over_limit_order["id"]).status_code == 401
 
 
 def test_user_of_other_distributor_rejected(client, session, other_headers, over_limit_order):
     foreign_user = make_user(session, other_headers["X-Distributor-ID"], UserRole.OWNER)
-    # Right distributor header for the order, but the user belongs elsewhere.
-    headers = {"X-Distributor-ID": over_limit_order["distributor_id"], "X-User-ID": str(foreign_user.id)}
-    assert request(client, headers, over_limit_order["id"]).status_code == 401
+    # Claims the order's distributor in a header, but the token says otherwise.
+    spoofed = {**auth_headers(session, foreign_user), "X-Distributor-ID": over_limit_order["distributor_id"]}
+    response = request(client, spoofed, over_limit_order["id"])
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "ORDER_NOT_FOUND"
 
 
 def test_request_rejects_client_requested_by(client, staff_headers, over_limit_order):
@@ -76,7 +78,7 @@ def test_duplicate_request_rejected(client, staff_headers, over_limit_order):
 
 def test_request_for_other_tenants_order_rejected(client, session, other_headers, over_limit_order):
     other_staff = make_user(session, other_headers["X-Distributor-ID"], UserRole.STAFF)
-    response = request(client, {**other_headers, "X-User-ID": str(other_staff.id)}, over_limit_order["id"])
+    response = request(client, auth_headers(session, other_staff), over_limit_order["id"])
     assert response.status_code == 422
     assert code(response) == "ORDER_NOT_FOUND"
 
@@ -100,7 +102,7 @@ def test_staff_cannot_approve_or_reject(client, staff_headers, over_limit_order)
     for action in ("approve", "reject"):
         response = client.post(f"{URL}{approval['id']}/{action}", headers=staff_headers)
         assert response.status_code == 403
-        assert code(response) == "OWNER_REQUIRED"
+        assert code(response) == "PERMISSION_DENIED"
     assert order_status(client, staff_headers, over_limit_order["id"]) == "PENDING_APPROVAL"
 
 
@@ -170,6 +172,6 @@ def test_list_pending_approvals(client, owner_headers, staff_headers, world, ove
 def test_get_other_tenants_approval_is_404(client, session, staff_headers, other_headers, over_limit_order):
     approval = request(client, staff_headers, over_limit_order["id"]).json()
     other_owner = make_user(session, other_headers["X-Distributor-ID"], UserRole.OWNER)
-    foreign = {**other_headers, "X-User-ID": str(other_owner.id)}
+    foreign = auth_headers(session, other_owner)
     assert client.get(f"{URL}{approval['id']}", headers=foreign).status_code == 404
     assert client.post(f"{URL}{approval['id']}/approve", headers=foreign).status_code == 404

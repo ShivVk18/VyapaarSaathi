@@ -3,7 +3,7 @@ Approval requests for orders that cannot be confirmed normally (typically
 because they exceed the retailer's credit limit).
 
 - Any active user of the distributor may request approval for a RECEIVED order.
-- Only OWNER users may approve or reject.
+- Only users with approvals:decide (OWNER) may approve or reject.
 - Approving confirms the order in the same transaction, skipping only the
   credit-limit check; stock is still verified and reserved.
 """
@@ -19,7 +19,8 @@ from src.models.approval import Approval, ApprovalStatus
 from src.models.base import utc_now
 from src.models.order import Order, OrderStatus
 from src.models.order_item import OrderItem
-from src.models.user import User, UserRole
+from src.core.permissions import Permission, has_permission
+from src.models.user import User
 from src.services.exceptions import (
     ConflictError,
     InvalidInputError,
@@ -31,10 +32,12 @@ from src.services.event_service import record_domain_event
 from src.services.order_service import set_status, lock_order, reserve_and_confirm
 
 
-def _require_owner(user: User) -> None:
-    if user.role != UserRole.OWNER:
+def _require_decider(user: User) -> None:
+    # Also enforced by the router; repeated here so the service is safe to call directly.
+    if not has_permission(user, Permission.APPROVALS_DECIDE):
         raise PermissionDeniedError(
-            "OWNER_REQUIRED", "Only distributor owners can approve or reject orders"
+            "PERMISSION_DENIED", "You do not have permission to approve or reject orders",
+            required_permissions=[Permission.APPROVALS_DECIDE.value],
         )
 
 
@@ -109,7 +112,7 @@ def _decide(
     user: User,
     decision: ApprovalStatus,
 ) -> Approval:
-    _require_owner(user)
+    _require_decider(user)
 
     with atomic(session):
         # Lock order before approval, matching the global lock order.

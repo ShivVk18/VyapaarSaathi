@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session, select
 
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_current_distributor, require_permissions
 from src.models.distributor import Distributor
 from src.models.stock_movement import MovementType, StockMovement
 from src.schemas.stock_movement import StockMovementRead
@@ -19,7 +20,7 @@ router = APIRouter(
 )
 
 
-@router.get("/", response_model=list[StockMovementRead])
+@router.get("/", response_model=list[StockMovementRead], dependencies=[Depends(require_permissions(P.INVENTORY_READ))])
 def list_stock_movements(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -48,7 +49,7 @@ def list_stock_movements(
     return session.exec(statement).all()
 
 
-@router.get("/{movement_id}", response_model=StockMovementRead)
+@router.get("/{movement_id}", response_model=StockMovementRead, dependencies=[Depends(require_permissions(P.INVENTORY_READ))])
 def get_stock_movement(
     movement_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),

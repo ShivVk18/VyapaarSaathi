@@ -6,7 +6,8 @@ from sqlmodel import Session, select
 
 from src.core.database import get_session
 from src.core.request_context import Actor
-from src.core.security import get_actor, get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_actor, get_current_distributor, require_permissions
 from src.models.distributor import Distributor
 from src.models.order import Order, OrderStatus
 from src.models.order_item import OrderItem
@@ -59,7 +60,7 @@ def _detail(session: Session, order: Order) -> OrderDetailRead:
 
 # --- orders -------------------------------------------------------------------
 
-@router.post("/", response_model=OrderDetailRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=OrderDetailRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def create_order(
     order_in: OrderCreate,
     response: Response,
@@ -91,7 +92,7 @@ def create_order(
     return _detail(session, order)
 
 
-@router.get("/", response_model=list[OrderRead])
+@router.get("/", response_model=list[OrderRead], dependencies=[Depends(require_permissions(P.ORDERS_READ))])
 def list_orders(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -122,7 +123,7 @@ def list_orders(
     return session.exec(statement).all()
 
 
-@router.get("/{order_id}", response_model=OrderDetailRead)
+@router.get("/{order_id}", response_model=OrderDetailRead, dependencies=[Depends(require_permissions(P.ORDERS_READ))])
 def get_order(
     order_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -131,7 +132,7 @@ def get_order(
     return _detail(session, _get_scoped_order(session, distributor.id, order_id))
 
 
-@router.patch("/{order_id}", response_model=OrderRead)
+@router.patch("/{order_id}", response_model=OrderRead, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def update_order(
     order_id: UUID,
     order_in: OrderUpdate,
@@ -144,7 +145,7 @@ def update_order(
     )
 
 
-@router.post("/{order_id}/confirm", response_model=OrderDetailRead)
+@router.post("/{order_id}/confirm", response_model=OrderDetailRead, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def confirm_order(
     order_id: UUID,
     actor: Actor = Depends(get_actor),
@@ -159,7 +160,7 @@ def confirm_order(
     return _detail(session, order)
 
 
-@router.post("/{order_id}/cancel", response_model=OrderRead)
+@router.post("/{order_id}/cancel", response_model=OrderRead, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def cancel_order(
     order_id: UUID,
     cancel_in: OrderCancel | None = Body(default=None),
@@ -177,7 +178,7 @@ def cancel_order(
     )
 
 
-@router.post("/{order_id}/status", response_model=OrderRead)
+@router.post("/{order_id}/status", response_model=OrderRead, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def change_order_status(
     order_id: UUID,
     change_in: OrderStatusChange,
@@ -197,7 +198,7 @@ def change_order_status(
 
 # --- items ----------------------------------------------------------------------
 
-@router.get("/{order_id}/items", response_model=list[OrderItemRead])
+@router.get("/{order_id}/items", response_model=list[OrderItemRead], dependencies=[Depends(require_permissions(P.ORDERS_READ))])
 def list_order_items(
     order_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -211,6 +212,7 @@ def list_order_items(
     "/{order_id}/items",
     response_model=OrderItemRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permissions(P.ORDERS_WRITE))],
 )
 def add_order_item(
     order_id: UUID,
@@ -227,7 +229,7 @@ def add_order_item(
     )
 
 
-@router.patch("/{order_id}/items/{item_id}", response_model=OrderItemRead)
+@router.patch("/{order_id}/items/{item_id}", response_model=OrderItemRead, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def update_order_item(
     order_id: UUID,
     item_id: UUID,
@@ -240,7 +242,7 @@ def update_order_item(
     )
 
 
-@router.delete("/{order_id}/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{order_id}/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permissions(P.ORDERS_WRITE))])
 def remove_order_item(
     order_id: UUID,
     item_id: UUID,

@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlmodel import Session, select
 
 from src.core.database import atomic, get_session
-from src.core.security import get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_current_distributor, require_permissions
 from src.models.credit_ledger import CreditLedger, TransactionType
 from src.models.distributor import Distributor
 from src.models.retailer import Retailer
@@ -38,7 +39,7 @@ def _get_scoped_retailer(session: Session, distributor_id: UUID, retailer_id: UU
     return retailer
 
 
-@router.post("/", response_model=CreditLedgerRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=CreditLedgerRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.CREDIT_WRITE))])
 def create_ledger_entry(
     entry_in: CreditLedgerCreate,
     distributor: Distributor = Depends(get_current_distributor),
@@ -59,7 +60,7 @@ def create_ledger_entry(
     return entry
 
 
-@router.get("/retailer/{retailer_id}", response_model=list[CreditLedgerRead])
+@router.get("/retailer/{retailer_id}", response_model=list[CreditLedgerRead], dependencies=[Depends(require_permissions(P.CREDIT_READ))])
 def list_retailer_ledger(
     retailer_id: UUID,
     skip: int = Query(default=0, ge=0),
@@ -91,7 +92,7 @@ def list_retailer_ledger(
     return session.exec(statement).all()
 
 
-@router.get("/retailer/{retailer_id}/balance", response_model=RetailerBalanceRead)
+@router.get("/retailer/{retailer_id}/balance", response_model=RetailerBalanceRead, dependencies=[Depends(require_permissions(P.CREDIT_READ))])
 def get_retailer_balance(
     retailer_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),

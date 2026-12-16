@@ -23,10 +23,12 @@ from sqlmodel import Session
 from src.core.database import engine
 from src.main import app
 from src.models.distributor import Distributor
+from src.models.user import User, UserRole
+from src.services.auth_service import start_session
 
 
 TABLES_BY_DISTRIBUTOR = (
-    "outbox_handler_receipts", "outbox_events", "domain_events", "audit_logs",
+    "outbox_handler_receipts", "outbox_events", "domain_events", "audit_logs", "refresh_sessions",
     "approvals", "credit_ledger", "stock_movements", "orders",
     "retailer_pricing", "inventory", "products", "categories", "retailers", "users",
 )
@@ -43,8 +45,13 @@ def live() -> Generator[tuple[TestClient, dict], None, None]:
         session.add(distributor)
         session.commit()
         distributor_id = distributor.id
+        owner = User(distributor_id=distributor_id, name="Owner", email="owner@example.com",
+                     password_hash="unused", role=UserRole.OWNER)
+        session.add(owner)
+        session.commit()
+        tokens = start_session(session, owner)
 
-    headers = {"X-Distributor-ID": str(distributor_id)}
+    headers = {"Authorization": f"Bearer {tokens.access_token}", "X-Distributor-ID": str(distributor_id)}
     try:
         with TestClient(app) as client:
             yield client, headers

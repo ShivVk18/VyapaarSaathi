@@ -5,7 +5,8 @@ from sqlmodel import Session, select
 
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.permissions import P
+from src.core.security import get_current_distributor, require_permissions
 from src.models.base import utc_now
 from src.models.category import Category
 from src.models.distributor import Distributor
@@ -44,7 +45,7 @@ def _get_scoped_category(
     return category
 
 
-@router.post("/", response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=CategoryRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permissions(P.CATALOG_WRITE))])
 def create_category(
     category_in: CategoryCreate,
     distributor: Distributor = Depends(get_current_distributor),
@@ -62,7 +63,7 @@ def create_category(
     return category
 
 
-@router.get("/", response_model=list[CategoryRead])
+@router.get("/", response_model=list[CategoryRead], dependencies=[Depends(require_permissions(P.CATALOG_READ))])
 def list_categories(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
@@ -84,7 +85,7 @@ def list_categories(
     return session.exec(statement).all()
 
 
-@router.get("/{category_id}", response_model=CategoryRead)
+@router.get("/{category_id}", response_model=CategoryRead, dependencies=[Depends(require_permissions(P.CATALOG_READ))])
 def get_category(
     category_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),
@@ -93,7 +94,7 @@ def get_category(
     return _get_scoped_category(session, distributor.id, category_id)
 
 
-@router.patch("/{category_id}", response_model=CategoryRead)
+@router.patch("/{category_id}", response_model=CategoryRead, dependencies=[Depends(require_permissions(P.CATALOG_WRITE))])
 def update_category(
     category_id: UUID,
     category_in: CategoryUpdate,
@@ -116,7 +117,7 @@ def update_category(
     return category
 
 
-@router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permissions(P.CATALOG_WRITE))])
 def delete_category(
     category_id: UUID,
     distributor: Distributor = Depends(get_current_distributor),

@@ -10,8 +10,9 @@ from sqlmodel import select
 
 from src.models.audit_log import ActorType, AuditLog
 from src.models.user import UserRole
+from src.services import onboarding_service
 from src.services.audit_service import REDACTED, changes, record_audit_event, sanitize
-from tests.conftest import make_retailer, make_user
+from tests.conftest import auth_headers, make_retailer, make_user
 
 
 URL = "/api/v1/audit-logs/"
@@ -26,7 +27,8 @@ def logs(session, distributor_id, action=None) -> list[AuditLog]:
 
 # --- creation -------------------------------------------------------------------
 
-def test_retailer_creation_is_audited_with_actor_and_request_context(client, session, staff_headers):
+def test_retailer_creation_is_audited_with_actor_and_request_context(client, session, owner_headers):
+    staff_headers = owner_headers  # credit_limit needs retailers:credit (OWNER)
     response = client.post("/api/v1/retailers/", json={
         "name": "Gupta General", "phone": "9876543210", "credit_limit": "5000"},
         headers={**staff_headers, "X-Correlation-ID": "req-abc-123"})
@@ -55,17 +57,18 @@ def test_generated_correlation_id_and_invalid_header_replaced(client, session, h
     assert entry.correlation_id == generated
 
 
-def test_anonymous_api_user_and_invalid_user(client, session, headers):
+def test_actor_is_always_the_authenticated_user(client, session, headers):
     make_retailer(client, headers)
     [entry] = logs(session, headers["X-Distributor-ID"], "retailer.created")
-    assert entry.actor_type == ActorType.USER and entry.actor_user_id is None
+    assert entry.actor_type == ActorType.USER
+    assert str(entry.actor_user_id) == headers["X-User-ID"]
 
-    bad = client.post("/api/v1/retailers/", json={"name": "B", "phone": "9000000002"},
-                      headers={**headers, "X-User-ID": str(uuid4())})
-    assert bad.status_code == 401
+    unauthenticated = client.post("/api/v1/retailers/", json={"name": "B", "phone": "9000000002"})
+    assert unauthenticated.status_code == 401
 
 
-def test_update_records_only_changed_fields(client, session, staff_headers):
+def test_update_records_only_changed_fields(client, session, owner_headers):
+    staff_headers = owner_headers  # credit_limit needs retailers:credit (OWNER)
     retailer = make_retailer(client, staff_headers)
     client.patch(f"/api/v1/retailers/{retailer['id']}",
                  json={"name": retailer["name"], "credit_limit": "750"}, headers=staff_headers)
@@ -87,7 +90,7 @@ def test_business_actions_are_audited(client, session, owner_headers, staff_head
 
     inv = client.get(f"/api/v1/inventory/product/{world.chips['id']}", headers=staff_headers).json()
     client.post(f"/api/v1/inventory/{inv['id']}/adjust",
-                json={"quantity_delta": "-3", "reason": "Damaged"}, headers=staff_headers)
+                json={"quantity_delta": "-3", "reason": "Damaged"}, headers=owner_headers)
 
     conv = client.post("/api/v1/conversations/", json={"retailer_id": world.retailer["id"]},
                        headers=staff_headers).json()
@@ -133,15 +136,20 @@ def test_approval_decisions_are_audited(client, session, owner_headers, staff_he
     assert confirmed.description == "Confirmed (approval)"
 
 
-def test_distributor_creation_is_audited_as_system(client, session):
-    response = client.post("/api/v1/distributors/", json={
-        "name": "New D", "business_name": "New D Pvt", "phone": "+919812345678",
-        "email": "owner@newd.in"})
-    assert response.status_code == 201
-    [entry] = logs(session, response.json()["id"], "distributor.created")
+def test_distributor_onboarding_is_audited_as_system(client, session):
+    # Public creation was removed; onboarding is an operator action (src/cli.py).
+    assert client.post("/api/v1/distributors/", json={"name": "x"}).status_code == 405
+    distributor, owner = onboarding_service.create_distributor_with_owner(
+        session, name="New D", business_name="New D Pvt", phone="+919812345678",
+        email="owner@newd.in", owner_name="Neha Verma", owner_email="neha@newd.in",
+        owner_password="Correct-Horse-42!",
+    )
+    [entry] = logs(session, str(distributor.id), "distributor.created")
     assert entry.actor_type == ActorType.SYSTEM
     assert entry.new_values["phone"] == "*********5678"
     assert entry.new_values["email"] == "o***@newd.in"
+    [created] = logs(session, str(distributor.id), "user.created")
+    assert created.entity_id == str(owner.id) and "password_hash" not in created.new_values
 
 
 # --- immutability ---------------------------------------------------------------
@@ -156,7 +164,7 @@ def test_audit_logs_are_immutable(client, session, headers):
 
 def test_no_write_routes_for_audit_logs(client, session, owner_headers):
     make_retailer(client, owner_headers)
-    [entry] = logs(session, owner_headers["X-Distributor-ID"])
+    [entry] = logs(session, owner_headers["X-Distributor-ID"], "retailer.created")
     for method in ("put", "patch", "delete"):
         assert getattr(client, method)(f"{URL}{entry.id}", headers=owner_headers).status_code == 405
     assert client.post(URL, json={}, headers=owner_headers).status_code == 405
@@ -215,13 +223,13 @@ def test_owner_lists_filters_and_paginates(client, owner_headers):
     make_retailer(client, owner_headers, phone="9000000002")
     client.patch(f"/api/v1/retailers/{first['id']}", json={"name": "Renamed"}, headers=owner_headers)
 
-    listed = client.get(URL, headers=owner_headers).json()
+    listed = client.get(URL, params={"entity_type": "retailer"}, headers=owner_headers).json()
     assert [e["action"] for e in listed] == ["retailer.updated", "retailer.created", "retailer.created"]
 
     by_entity = client.get(URL, params={"entity_id": first["id"]}, headers=owner_headers).json()
     assert {e["action"] for e in by_entity} == {"retailer.created", "retailer.updated"}
 
-    page = client.get(URL, params={"skip": 1, "limit": 1}, headers=owner_headers).json()
+    page = client.get(URL, params={"entity_type": "retailer", "skip": 1, "limit": 1}, headers=owner_headers).json()
     assert len(page) == 1 and page[0]["id"] == listed[1]["id"]
 
     by_actor = client.get(URL, params={"actor_user_id": owner_headers["X-User-ID"],
@@ -233,15 +241,17 @@ def test_owner_lists_filters_and_paginates(client, owner_headers):
 
 
 def test_audit_logs_require_owner(client, headers, staff_headers):
-    assert client.get(URL, headers=headers).status_code == 422          # no user
+    assert client.get(URL).status_code == 401                            # no token
     assert client.get(URL, headers=staff_headers).status_code == 403
 
 
 def test_audit_log_tenant_isolation(client, session, owner_headers, other_headers):
     make_retailer(client, owner_headers)
-    [entry] = client.get(URL, headers=owner_headers).json()
+    [entry] = client.get(URL, params={"action": "retailer.created"}, headers=owner_headers).json()
 
     other_owner = make_user(session, other_headers["X-Distributor-ID"], UserRole.OWNER)
-    foreign = {**other_headers, "X-User-ID": str(other_owner.id)}
-    assert client.get(URL, headers=foreign).json() == []
+    foreign = auth_headers(session, other_owner)
+    visible = client.get(URL, headers=foreign).json()
+    assert visible and {e["distributor_id"] for e in visible} == {other_headers["X-Distributor-ID"]}
+    assert entry["id"] not in {e["id"] for e in visible}
     assert client.get(f"{URL}{entry['id']}", headers=foreign).status_code == 404

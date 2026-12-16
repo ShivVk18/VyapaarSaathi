@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from src.services.exceptions import (
+    AuthenticationError,
     ConflictError,
     InvalidInputError,
     NotFoundError,
@@ -36,6 +37,7 @@ SERVICE_ERROR_STATUS: dict[type[ServiceError], int] = {
     InvalidInputError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ConflictError: status.HTTP_409_CONFLICT,
     PermissionDeniedError: status.HTTP_403_FORBIDDEN,
+    AuthenticationError: status.HTTP_401_UNAUTHORIZED,
 }
 
 
@@ -48,7 +50,9 @@ async def service_error_handler(request: Request, exc: ServiceError) -> JSONResp
         (code for cls, code in SERVICE_ERROR_STATUS.items() if isinstance(exc, cls)),
         status.HTTP_400_BAD_REQUEST,
     )
+    headers = {"WWW-Authenticate": "Bearer"} if status_code == status.HTTP_401_UNAUTHORIZED else None
     return JSONResponse(
         status_code=status_code,
         content={"detail": {"code": exc.code, "message": exc.message, **exc.details}},
+        headers=headers,
     )

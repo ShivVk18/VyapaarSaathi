@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_distributor
+from tests.conftest import tenant_headers
 
 
 URL = "/api/v1/retailers/"
@@ -37,9 +37,9 @@ def test_create_ignores_client_distributor_id(client, headers):
     assert response.status_code == 422  # extra fields are forbidden
 
 
-def test_create_requires_existing_distributor(client):
+def test_create_requires_authentication(client):
     response = client.post(URL, json=PAYLOAD, headers={"X-Distributor-ID": str(uuid4())})
-    assert response.status_code == 404
+    assert response.status_code == 401
 
 
 def test_create_rejects_invalid_values(client, headers):
@@ -56,14 +56,13 @@ def test_duplicate_phone_same_distributor_conflicts(client, headers):
 
 def test_same_phone_allowed_for_different_distributor(client, session, headers):
     create(client, headers)
-    other = {"X-Distributor-ID": str(make_distributor(session).id)}
-    create(client, other)
+    create(client, tenant_headers(session))
 
 
 def test_list_retailers_paginated_and_scoped(client, session, headers):
     for i in range(3):
         create(client, headers, phone=f"900000000{i}", name=f"Store {i}")
-    create(client, {"X-Distributor-ID": str(make_distributor(session).id)})
+    create(client, tenant_headers(session))
 
     page1 = client.get(URL, params={"skip": 0, "limit": 2}, headers=headers).json()
     page2 = client.get(URL, params={"skip": 2, "limit": 2}, headers=headers).json()
@@ -86,7 +85,7 @@ def test_get_nonexistent_retailer(client, headers):
 
 def test_get_other_tenants_retailer_is_404(client, session, headers):
     created = create(client, headers)
-    other = {"X-Distributor-ID": str(make_distributor(session).id)}
+    other = tenant_headers(session)
     assert client.get(f"{URL}{created['id']}", headers=other).status_code == 404
 
 

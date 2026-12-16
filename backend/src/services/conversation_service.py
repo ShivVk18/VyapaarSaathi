@@ -13,7 +13,8 @@ Transitions:
     ACTIVE  -> HANDOFF (handoff), CLOSED (close)
     HANDOFF -> ACTIVE (resume_ai), CLOSED (close)
 
-Only the assignee or an OWNER may act on a conversation in HANDOFF: resume
+Only the assignee or a user with conversations:manage (OWNER) may act on a
+conversation in HANDOFF: resume
 the AI, close it, reassign it or send STAFF messages. This rule is how a human
 takeover is protected from being silently overridden.
 
@@ -39,7 +40,8 @@ from src.models.conversation import (
     ConversationStatus,
 )
 from src.models.retailer import Retailer
-from src.models.user import User, UserRole
+from src.core.permissions import Permission, has_permission
+from src.models.user import User
 from src.services.audit_service import audit
 from src.services.event_service import record_domain_event
 from src.services.exceptions import (
@@ -89,11 +91,11 @@ def _ensure_open(conversation: Conversation) -> None:
 
 
 def ensure_can_act_as_human(conversation: Conversation, user: User) -> None:
-    """In HANDOFF, only the assignee or an OWNER may act for the human side."""
+    """In HANDOFF, only the assignee or a manager may act for the human side."""
     if (
         conversation.status == S.HANDOFF
         and conversation.assigned_user_id != user.id
-        and user.role != UserRole.OWNER
+        and not has_permission(user, Permission.CONVERSATIONS_MANAGE)
     ):
         raise PermissionDeniedError(
             "CONVERSATION_ASSIGNED_TO_OTHER",
@@ -296,22 +298,23 @@ def assign(
     reason: str | None,
 ) -> Conversation:
     """
-    OWNER may assign to any active user of the distributor, or unassign.
-    STAFF may only assign the conversation to themselves, or unassign
-    themselves. A conversation in HANDOFF cannot be left unassigned.
+    With conversations:manage (OWNER): assign to any active user of the
+    distributor, or unassign. Otherwise (STAFF): only assign the conversation
+    to yourself, or unassign yourself. A conversation in HANDOFF cannot be left unassigned.
     """
     with atomic(session):
         conversation = get_conversation(session, distributor_id, conversation_id, lock=True)
         _ensure_open(conversation)
         ensure_can_act_as_human(conversation, actor)
 
-        if actor.role != UserRole.OWNER:
+        if not has_permission(actor, Permission.CONVERSATIONS_MANAGE):
             claiming_self = assignee_id == actor.id
             releasing_self = assignee_id is None and conversation.assigned_user_id == actor.id
             if not (claiming_self or releasing_self):
                 raise PermissionDeniedError(
-                    "OWNER_REQUIRED",
-                    "Staff can only assign conversations to themselves",
+                    "PERMISSION_DENIED",
+                    "You can only assign conversations to yourself",
+                    required_permissions=[Permission.CONVERSATIONS_MANAGE.value],
                 )
 
         if assignee_id is None and conversation.status == S.HANDOFF:
@@ -399,7 +402,7 @@ def resume_ai(
     actor: User,
     reason: str | None,
 ) -> Conversation:
-    """HANDOFF -> ACTIVE. Only the assignee or an OWNER. The assignee is kept."""
+    """HANDOFF -> ACTIVE. Only the assignee or a manager. The assignee is kept."""
     with atomic(session):
         conversation = get_conversation(session, distributor_id, conversation_id, lock=True)
         _ensure_open(conversation)

@@ -11,7 +11,7 @@ from src.models.order import Order
 from src.models.outbox_event import OutboxEvent, OutboxStatus
 from src.models.user import UserRole
 from src.services import event_service, order_service
-from tests.conftest import make_user
+from tests.conftest import auth_headers, make_user
 
 
 ORDERS = "/api/v1/orders/"
@@ -185,10 +185,10 @@ def test_events_api_lists_filters_and_scopes(client, session, staff_headers, oth
     one = client.get(f"{EVENTS}{listed[0]['id']}", headers=staff_headers)
     assert one.status_code == 200 and one.json()["payload"]["order_number"] == order["order_number"]
 
-    assert client.get(EVENTS, headers={"X-Distributor-ID": staff_headers["X-Distributor-ID"]}).status_code == 422
+    assert client.get(EVENTS, headers={"X-Distributor-ID": staff_headers["X-Distributor-ID"]}).status_code == 401
 
     other = make_user(session, other_headers["X-Distributor-ID"], UserRole.STAFF)
-    foreign = {**other_headers, "X-User-ID": str(other.id)}
+    foreign = auth_headers(session, other)
     assert client.get(EVENTS, headers=foreign).json() == []
     assert client.get(f"{EVENTS}{listed[0]['id']}", headers=foreign).status_code == 404
 
@@ -211,7 +211,7 @@ def test_outbox_api_is_owner_only_and_read_only(client, session, owner_headers, 
         assert getattr(client, method)(f"{OUTBOX}{event_id}", headers=owner_headers).status_code == 405
 
     other_owner = make_user(session, other_headers["X-Distributor-ID"], UserRole.OWNER)
-    foreign = {**other_headers, "X-User-ID": str(other_owner.id)}
+    foreign = auth_headers(session, other_owner)
     assert client.get(OUTBOX, headers=foreign).json() == []
     assert client.get(f"{OUTBOX}{event_id}", headers=foreign).status_code == 404
     assert client.post(f"{OUTBOX}{event_id}/retry", headers=foreign).status_code == 404

@@ -28,3 +28,7 @@ class ConflictError(ServiceError):
 
 class PermissionDeniedError(ServiceError):
     """The user is not allowed to perform this action (403)."""
+
+
+class AuthenticationError(ServiceError):
+    """Credentials or token missing, invalid, expired or revoked (401)."""
