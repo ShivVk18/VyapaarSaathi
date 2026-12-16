@@ -2,16 +2,19 @@ from fastapi import FastAPI
 
 from src.api.v1.approvals import router as approvals_router
 from src.api.v1.categories import router as categories_router
+from src.api.v1.conversations import router as conversations_router
 from src.api.v1.credit_ledger import router as credit_ledger_router
 from src.api.v1.distributor import router as distributor_router
 from src.api.v1.errors import service_error_handler
 from src.api.v1.inventory import router as inventory_router
+from src.api.v1.messages import router as messages_router
 from src.api.v1.orders import router as orders_router
 from src.api.v1.products import router as products_router
 from src.api.v1.retailer_pricing import router as retailer_pricing_router
 from src.api.v1.retailers import router as retailers_router
 from src.api.v1.stock_movements import router as stock_movements_router
 from src.services.exceptions import ServiceError
+from src.webhooks.router import router as webhooks_router
 
 app = FastAPI(
     title="VyapaarSaathi API",
@@ -31,6 +34,9 @@ for router in (
     stock_movements_router,
     credit_ledger_router,
     approvals_router,
+    conversations_router,
+    messages_router,
+    webhooks_router,
 ):
     app.include_router(router, prefix="/api/v1")
 

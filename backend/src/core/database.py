@@ -1,5 +1,5 @@
-from collections.abc import Generator, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterator
+from contextlib import AbstractContextManager, contextmanager
 
 from sqlmodel import Session, create_engine
 
@@ -16,6 +16,22 @@ engine = create_engine(
 def get_session() -> Generator[Session, None, None]:
     with Session(engine) as session:
         yield session
+
+
+@contextmanager
+def session_scope() -> Iterator[Session]:
+    """A fresh session for work outside a request, e.g. background tasks."""
+    with Session(engine) as session:
+        yield session
+
+
+def get_session_factory() -> Callable[[], AbstractContextManager[Session]]:
+    """
+    Dependency for code that must open its own session after the request
+    ends (background tasks). Tests override it to reuse their session.
+    """
+    return session_scope
+
 
 @contextmanager
 def atomic(session: Session) -> Iterator[None]:

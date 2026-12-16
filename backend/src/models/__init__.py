@@ -10,6 +10,21 @@ from src.models.order_item import OrderItem
 from src.models.stock_movement import MovementType, StockMovement
 from src.models.credit_ledger import CreditLedger, TransactionType
 from src.models.approval import Approval, ApprovalStatus
+from src.models.conversation import (
+    Conversation,
+    ConversationChannel,
+    ConversationEvent,
+    ConversationEventType,
+    ConversationStatus,
+)
+from src.models.message import (
+    Message,
+    MessageDirection,
+    MessageProcessingStatus,
+    MessageSenderType,
+    MessageType,
+)
+from src.models.webhook_event import WebhookEvent, WebhookEventStatus
 
 __all__ = [
     "Distributor",
@@ -29,4 +44,16 @@ __all__ = [
     "TransactionType",
     "Approval",
     "ApprovalStatus",
+    "Conversation",
+    "ConversationChannel",
+    "ConversationEvent",
+    "ConversationEventType",
+    "ConversationStatus",
+    "Message",
+    "MessageDirection",
+    "MessageProcessingStatus",
+    "MessageSenderType",
+    "MessageType",
+    "WebhookEvent",
+    "WebhookEventStatus",
 ]

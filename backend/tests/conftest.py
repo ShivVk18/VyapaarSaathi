@@ -7,6 +7,7 @@ that is rolled back, so no data is persisted.
 """
 
 from collections.abc import Generator
+from contextlib import nullcontext
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from src.core.database import engine, get_session
+from src.core.database import engine, get_session, get_session_factory
 from src.main import app
 from src.models.distributor import Distributor
 from src.models.user import User, UserRole
@@ -37,6 +38,8 @@ def session() -> Generator[Session, None, None]:
 @pytest.fixture()
 def client(session: Session) -> Generator[TestClient, None, None]:
     app.dependency_overrides[get_session] = lambda: session
+    # Background tasks (webhook processing) reuse the rolled-back test session.
+    app.dependency_overrides[get_session_factory] = lambda: (lambda: nullcontext(session))
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
