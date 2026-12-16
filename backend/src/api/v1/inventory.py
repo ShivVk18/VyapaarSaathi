@@ -5,7 +5,8 @@ from sqlmodel import Session, select
 
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.request_context import Actor
+from src.core.security import get_actor, get_current_distributor
 from src.models.distributor import Distributor
 from src.models.inventory import Inventory
 from src.models.product import Product
@@ -101,6 +102,7 @@ def _require_active_product(
 @router.post("/", response_model=InventoryRead, status_code=status.HTTP_201_CREATED)
 def create_inventory(
     inventory_in: InventoryCreate,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -120,6 +122,7 @@ def create_inventory(
             inventory_in.available_quantity,
             "Initial stock",
             MovementType.STOCK_IN,
+            actor=actor,
         )
 
     commit_or_409(session, CREATE_CONFLICTS)
@@ -180,6 +183,7 @@ def get_inventory(
 def set_stock_count(
     inventory_id: UUID,
     inventory_in: InventoryUpdate,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -196,7 +200,7 @@ def set_stock_count(
         session.rollback()  # release the row lock; nothing to change
         return inventory
 
-    apply_stock_change(session, inventory, delta, inventory_in.reason)
+    apply_stock_change(session, inventory, delta, inventory_in.reason, actor=actor)
     commit_or_409(session, STOCK_CONFLICTS)
     session.refresh(inventory)
 
@@ -207,6 +211,7 @@ def set_stock_count(
 def adjust_stock(
     inventory_id: UUID,
     adjustment_in: InventoryAdjust,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -222,6 +227,7 @@ def adjust_stock(
             adjustment_in.quantity_delta,
             adjustment_in.reason,
             adjustment_in.movement_type,
+            actor=actor,
         )
     except InsufficientStockError as exc:
         session.rollback()

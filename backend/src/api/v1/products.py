@@ -5,18 +5,22 @@ from sqlmodel import Session, select
 
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.request_context import Actor
+from src.core.security import get_actor, get_current_distributor
 from src.models.base import utc_now
 from src.models.category import Category
 from src.models.distributor import Distributor
 from src.models.product import Product
 from src.schemas.product import ProductCreate, ProductRead, ProductUpdate
+from src.services.audit_service import audit, changes, snapshot
 
 
 router = APIRouter(
     prefix="/products",
     tags=["Products"],
 )
+
+AUDITED_FIELDS = ("category_id", "name", "sku", "brand", "unit", "base_price", "is_active")
 
 DUPLICATE_SKU = {
     "uq_product_distributor_sku": "A product with this SKU already exists",
@@ -81,6 +85,7 @@ def _require_active_category(
 @router.post("/", response_model=ProductRead, status_code=status.HTTP_201_CREATED)
 def create_product(
     product_in: ProductCreate,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -92,6 +97,8 @@ def create_product(
     )
 
     session.add(product)
+    audit(session, actor, distributor.id, "product.created", "product", product.id,
+          new_values=snapshot(product, AUDITED_FIELDS))
     commit_or_409(session, DUPLICATE_SKU)
     session.refresh(product)
 
@@ -137,6 +144,7 @@ def get_product(
 def update_product(
     product_id: UUID,
     product_in: ProductUpdate,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -151,10 +159,15 @@ def update_product(
     if new_category_id is not None and new_category_id != product.category_id:
         _require_active_category(session, distributor.id, new_category_id)
 
+    before = snapshot(product, AUDITED_FIELDS)
     product.sqlmodel_update(updates)
     product.updated_at = utc_now()
 
     session.add(product)
+    old_values, new_values = changes(before, snapshot(product, AUDITED_FIELDS))
+    if new_values:
+        audit(session, actor, distributor.id, "product.updated", "product", product.id,
+              old_values=old_values, new_values=new_values)
     commit_or_409(session, DUPLICATE_SKU)
     session.refresh(product)
 
@@ -164,6 +177,7 @@ def update_product(
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_product(
     product_id: UUID,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -174,6 +188,8 @@ def delete_product(
         product.is_active = False
         product.updated_at = utc_now()
         session.add(product)
+        audit(session, actor, distributor.id, "product.deactivated", "product", product.id,
+              old_values={"is_active": True}, new_values={"is_active": False})
         session.commit()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)

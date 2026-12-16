@@ -13,9 +13,12 @@ from uuid import UUID
 
 from sqlmodel import Session, select
 
+from src.core.request_context import SYSTEM_ACTOR, Actor
 from src.models.base import utc_now
 from src.models.inventory import Inventory
 from src.models.stock_movement import MovementType, StockMovement
+from src.services.audit_service import audit
+from src.services.event_service import record_domain_event
 from src.services.exceptions import ConflictError, InvalidInputError
 
 
@@ -78,10 +81,13 @@ def apply_stock_change(
     delta: Decimal,
     reason: str,
     movement_type: MovementType = MovementType.ADJUSTMENT,
+    *,
+    actor: Actor = SYSTEM_ACTOR,
 ) -> StockMovement:
     """
     Manual change to available_quantity: STOCK_IN (delta > 0, goods received)
     or ADJUSTMENT (signed correction). The caller must hold the row lock.
+    Records the audit entry and inventory.adjusted event in the same session.
     """
     if delta == 0:
         raise InvalidInputError("INVALID_QUANTITY", "Quantity change must be non-zero")
@@ -101,8 +107,26 @@ def apply_stock_change(
             product_id=str(inventory.product_id),
         )
 
+    previous_quantity = inventory.available_quantity
     inventory.available_quantity = resulting_quantity
-    return _record(session, inventory, movement_type, delta, reason)
+    movement = _record(session, inventory, movement_type, delta, reason)
+
+    facts = {
+        "inventory_id": inventory.id,
+        "product_id": inventory.product_id,
+        "movement_type": movement_type,
+        "quantity_delta": delta,
+        "available_quantity": resulting_quantity,
+        "reason": reason,
+    }
+    audit(session, actor, inventory.distributor_id, "inventory.adjusted", "inventory", inventory.id,
+          old_values={"available_quantity": previous_quantity},
+          new_values={"available_quantity": resulting_quantity,
+                      "movement_type": movement_type, "quantity_delta": delta},
+          description=reason)
+    record_domain_event(session, inventory.distributor_id, "inventory.adjusted", "inventory",
+                        inventory.id, {**facts, "movement_id": movement.id})
+    return movement
 
 
 def reserve_stock(

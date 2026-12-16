@@ -2,7 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
 
 from src.core.database import get_session
+from src.models.audit_log import ActorType
 from src.models.distributor import Distributor
+from src.services.audit_service import record_audit_event, snapshot
 
 
 router = APIRouter(
@@ -17,6 +19,15 @@ def create_distributor(
     session: Session = Depends(get_session),
 ):
     session.add(distributor)
+    # The audit row references the new distributor: insert that first (the
+    # ORM does not order inserts by foreign keys alone).
+    session.flush()
+    # Creation is unauthenticated today, so it is attributed to SYSTEM.
+    record_audit_event(
+        session, distributor.id, ActorType.SYSTEM, "distributor.created", "distributor",
+        distributor.id,
+        new_values=snapshot(distributor, ("name", "business_name", "phone", "email", "is_active")),
+    )
     session.commit()
     session.refresh(distributor)
 

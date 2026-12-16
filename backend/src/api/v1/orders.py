@@ -5,7 +5,8 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Response, status
 from sqlmodel import Session, select
 
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.request_context import Actor
+from src.core.security import get_actor, get_current_distributor
 from src.models.distributor import Distributor
 from src.models.order import Order, OrderStatus
 from src.models.order_item import OrderItem
@@ -70,6 +71,7 @@ def create_order(
         description="Optional. Repeating a request with the same key returns "
         "the original order instead of creating a duplicate.",
     ),
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -80,6 +82,7 @@ def create_order(
         items=[(item.product_id, item.quantity) for item in order_in.items],
         notes=order_in.notes,
         idempotency_key=idempotency_key,
+        actor=actor,
     )
     if not created:
         response.status_code = status.HTTP_200_OK
@@ -144,6 +147,7 @@ def update_order(
 @router.post("/{order_id}/confirm", response_model=OrderDetailRead)
 def confirm_order(
     order_id: UUID,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -151,7 +155,7 @@ def confirm_order(
     Atomically: lock the order, retailer and inventory rows, check stock and
     credit limit, reserve stock, post the CREDIT ledger entry, set CONFIRMED.
     """
-    order = order_service.confirm_order(session, distributor.id, order_id)
+    order = order_service.confirm_order(session, distributor.id, order_id, actor=actor)
     return _detail(session, order)
 
 
@@ -159,6 +163,7 @@ def confirm_order(
 def cancel_order(
     order_id: UUID,
     cancel_in: OrderCancel | None = Body(default=None),
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -168,6 +173,7 @@ def cancel_order(
         distributor.id,
         order_id,
         reason=cancel_in.reason if cancel_in else None,
+        actor=actor,
     )
 
 
@@ -175,6 +181,7 @@ def cancel_order(
 def change_order_status(
     order_id: UUID,
     change_in: OrderStatusChange,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -184,7 +191,7 @@ def change_order_status(
     stock out (STOCK_OUT). Other statuses have dedicated endpoints.
     """
     return order_service.change_status(
-        session, distributor.id, order_id, target=change_in.status
+        session, distributor.id, order_id, target=change_in.status, actor=actor
     )
 
 

@@ -8,11 +8,13 @@ from src.api.v1.distributor import router as distributor_router
 from src.api.v1.errors import service_error_handler
 from src.api.v1.inventory import router as inventory_router
 from src.api.v1.messages import router as messages_router
+from src.api.v1.observability import audit_router, events_router, outbox_router
 from src.api.v1.orders import router as orders_router
 from src.api.v1.products import router as products_router
 from src.api.v1.retailer_pricing import router as retailer_pricing_router
 from src.api.v1.retailers import router as retailers_router
 from src.api.v1.stock_movements import router as stock_movements_router
+from src.core.request_context import RequestContextMiddleware
 from src.services.exceptions import ServiceError
 from src.webhooks.router import router as webhooks_router
 
@@ -22,6 +24,7 @@ app = FastAPI(
 )
 
 app.add_exception_handler(ServiceError, service_error_handler)
+app.add_middleware(RequestContextMiddleware)
 
 for router in (
     distributor_router,
@@ -37,6 +40,9 @@ for router in (
     conversations_router,
     messages_router,
     webhooks_router,
+    audit_router,
+    events_router,
+    outbox_router,
 ):
     app.include_router(router, prefix="/api/v1")
 

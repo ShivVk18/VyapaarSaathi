@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, func, select
 
 from src.core.database import atomic
+from src.core.request_context import SYSTEM_ACTOR, Actor
 from src.models.base import utc_now
 from src.models.credit_ledger import TransactionType
 from src.models.distributor import Distributor
@@ -25,6 +26,8 @@ from src.models.order_item import OrderItem
 from src.models.product import Product
 from src.models.retailer import Retailer
 from src.services import credit_service, inventory_service
+from src.services.audit_service import audit
+from src.services.event_service import record_domain_event
 from src.services.exceptions import (
     ConflictError,
     InvalidInputError,
@@ -67,6 +70,18 @@ QUANTITY = Decimal("0.001")
 
 
 # --- helpers ----------------------------------------------------------------
+
+def _order_facts(order: Order, **extra) -> dict:
+    """Common payload for order events and audit entries."""
+    return {
+        "order_id": order.id,
+        "order_number": order.order_number,
+        "retailer_id": order.retailer_id,
+        "status": order.status,
+        "total_amount": order.total_amount,
+        **extra,
+    }
+
 
 def _ensure_transition(order: Order, target: OrderStatus) -> None:
     if target not in ALLOWED_TRANSITIONS[order.status]:
@@ -189,6 +204,7 @@ def create_order(
     items: Sequence[tuple[UUID, Decimal]],
     notes: str | None = None,
     idempotency_key: str | None = None,
+    actor: Actor = SYSTEM_ACTOR,
 ) -> tuple[Order, bool]:
     """
     Create an order with its items. Returns (order, created). With an
@@ -260,6 +276,14 @@ def create_order(
                 _new_item(session, order, product_id, quantity)
 
             _recalculate_total(session, order)
+
+            item_facts = [
+                {"product_id": pid, "quantity": qty} for pid, qty in items
+            ]
+            audit(session, actor, distributor_id, "order.created", "order", order.id,
+                  new_values=_order_facts(order, item_count=len(items)))
+            record_domain_event(session, distributor_id, "order.created", "order", order.id,
+                                _order_facts(order, items=item_facts))
     except IntegrityError as exc:
         # Backstop only: the distributor lock above should prevent this.
         if "uq_order_distributor_idempotency_key" in str(exc.orig):
@@ -350,7 +374,13 @@ def remove_item(session: Session, distributor_id: UUID, order_id: UUID, item_id:
 
 # --- confirmation -------------------------------------------------------------
 
-def reserve_and_confirm(session: Session, order: Order, *, enforce_credit_limit: bool) -> None:
+def reserve_and_confirm(
+    session: Session,
+    order: Order,
+    *,
+    enforce_credit_limit: bool,
+    actor: Actor = SYSTEM_ACTOR,
+) -> None:
     """
     Core of order confirmation. The caller must hold the order lock and run
     this inside a transaction; nothing is committed here. Any error leaves the
@@ -437,11 +467,21 @@ def reserve_and_confirm(session: Session, order: Order, *, enforce_credit_limit:
         )
 
     # 6. Status last: it is only reached if everything above succeeded.
+    previous = order.status
     set_status(order, S.CONFIRMED)
     session.add(order)
 
+    via = "direct" if enforce_credit_limit else "approval"
+    audit(session, actor, order.distributor_id, "order.confirmed", "order", order.id,
+          old_values={"status": previous}, new_values={"status": order.status},
+          description=f"Confirmed ({via})")
+    record_domain_event(session, order.distributor_id, "order.confirmed", "order", order.id,
+                        _order_facts(order, confirmed_via=via))
 
-def confirm_order(session: Session, distributor_id: UUID, order_id: UUID) -> Order:
+
+def confirm_order(
+    session: Session, distributor_id: UUID, order_id: UUID, *, actor: Actor = SYSTEM_ACTOR
+) -> Order:
     with atomic(session):
         # The order lock makes a concurrent duplicate confirmation wait here,
         # then fail the status check below.
@@ -462,14 +502,21 @@ def confirm_order(session: Session, distributor_id: UUID, order_id: UUID) -> Ord
                 requested_status=S.CONFIRMED.value,
             )
 
-        reserve_and_confirm(session, order, enforce_credit_limit=True)
+        reserve_and_confirm(session, order, enforce_credit_limit=True, actor=actor)
     session.refresh(order)
     return order
 
 
 # --- cancellation and other transitions --------------------------------------
 
-def cancel_order(session: Session, distributor_id: UUID, order_id: UUID, *, reason: str | None) -> Order:
+def cancel_order(
+    session: Session,
+    distributor_id: UUID,
+    order_id: UUID,
+    *,
+    reason: str | None,
+    actor: Actor = SYSTEM_ACTOR,
+) -> Order:
     with atomic(session):
         order = lock_order(session, distributor_id, order_id)
 
@@ -481,6 +528,7 @@ def cancel_order(session: Session, distributor_id: UUID, order_id: UUID, *, reas
             )
 
         was_reserved = order.status in STOCK_RESERVED_STATUSES
+        previous = order.status
         set_status(order, S.CANCELLED)
 
         if was_reserved:
@@ -507,11 +555,24 @@ def cancel_order(session: Session, distributor_id: UUID, order_id: UUID, *, reas
                 )
 
         session.add(order)
+        audit(session, actor, distributor_id, "order.cancelled", "order", order.id,
+              old_values={"status": previous}, new_values={"status": order.status},
+              description=reason)
+        record_domain_event(session, distributor_id, "order.cancelled", "order", order.id,
+                            _order_facts(order, previous_status=previous, reason=reason,
+                                         stock_released=was_reserved))
     session.refresh(order)
     return order
 
 
-def change_status(session: Session, distributor_id: UUID, order_id: UUID, *, target: OrderStatus) -> Order:
+def change_status(
+    session: Session,
+    distributor_id: UUID,
+    order_id: UUID,
+    *,
+    target: OrderStatus,
+    actor: Actor = SYSTEM_ACTOR,
+) -> Order:
     """Transitions without financial side effects, plus dispatch (STOCK_OUT)."""
     if target not in MANUAL_TARGETS:
         raise InvalidInputError(
@@ -538,7 +599,10 @@ def change_status(session: Session, distributor_id: UUID, order_id: UUID, *, tar
                     order.id,
                 )
 
+        previous = order.status
         set_status(order, target)
         session.add(order)
+        audit(session, actor, distributor_id, "order.status_changed", "order", order.id,
+              old_values={"status": previous}, new_values={"status": target})
     session.refresh(order)
     return order

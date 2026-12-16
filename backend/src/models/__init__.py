@@ -25,6 +25,9 @@ from src.models.message import (
     MessageType,
 )
 from src.models.webhook_event import WebhookEvent, WebhookEventStatus
+from src.models.audit_log import ActorType, AuditLog
+from src.models.domain_event import DomainEvent
+from src.models.outbox_event import OutboxEvent, OutboxHandlerReceipt, OutboxStatus
 
 __all__ = [
     "Distributor",
@@ -56,4 +59,10 @@ __all__ = [
     "MessageType",
     "WebhookEvent",
     "WebhookEventStatus",
+    "ActorType",
+    "AuditLog",
+    "DomainEvent",
+    "OutboxEvent",
+    "OutboxHandlerReceipt",
+    "OutboxStatus",
 ]

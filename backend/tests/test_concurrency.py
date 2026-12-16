@@ -26,6 +26,7 @@ from src.models.distributor import Distributor
 
 
 TABLES_BY_DISTRIBUTOR = (
+    "outbox_handler_receipts", "outbox_events", "domain_events", "audit_logs",
     "approvals", "credit_ledger", "stock_movements", "orders",
     "retailer_pricing", "inventory", "products", "categories", "retailers", "users",
 )

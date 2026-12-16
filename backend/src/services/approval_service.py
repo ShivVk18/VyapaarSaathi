@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from src.core.database import atomic
+from src.core.request_context import Actor
 from src.models.approval import Approval, ApprovalStatus
 from src.models.base import utc_now
 from src.models.order import Order, OrderStatus
@@ -25,6 +26,8 @@ from src.services.exceptions import (
     NotFoundError,
     PermissionDeniedError,
 )
+from src.services.audit_service import audit
+from src.services.event_service import record_domain_event
 from src.services.order_service import set_status, lock_order, reserve_and_confirm
 
 
@@ -86,6 +89,8 @@ def request_approval(
             session.add(approval)
             set_status(order, OrderStatus.PENDING_APPROVAL)
             session.add(order)
+            audit(session, Actor.user(user), distributor_id, "approval.requested", "approval",
+                  approval.id, new_values={"order_id": order.id, "reason": reason})
     except IntegrityError as exc:
         if "uq_approval_order_pending" in str(exc.orig):
             raise ConflictError(
@@ -119,16 +124,26 @@ def _decide(
                 current_status=approval.status.value,
             )
 
+        actor = Actor.user(user)
         if decision == ApprovalStatus.APPROVED:
-            reserve_and_confirm(session, order, enforce_credit_limit=False)
+            reserve_and_confirm(session, order, enforce_credit_limit=False, actor=actor)
         else:
             set_status(order, OrderStatus.REJECTED)
             session.add(order)
+            record_domain_event(session, distributor_id, "order.rejected", "order", order.id, {
+                "order_id": order.id, "order_number": order.order_number,
+                "retailer_id": order.retailer_id, "approval_id": approval.id,
+            })
 
         approval.status = decision
         approval.approved_by = user.id
         approval.updated_at = utc_now()
         session.add(approval)
+        audit(session, actor, distributor_id,
+              "approval.approved" if decision == ApprovalStatus.APPROVED else "approval.rejected",
+              "approval", approval.id,
+              old_values={"status": ApprovalStatus.PENDING},
+              new_values={"status": decision, "order_id": order.id})
 
     session.refresh(approval)
     return approval

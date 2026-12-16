@@ -4,8 +4,9 @@ from fastapi import Depends, Header, HTTPException, status
 from sqlmodel import Session
 
 from src.core.database import get_session
+from src.core.request_context import ANONYMOUS_USER_ACTOR, Actor
 from src.models.distributor import Distributor
-from src.models.user import User
+from src.models.user import User, UserRole
 
 
 # ---------------------------------------------------------------------------
@@ -61,4 +62,37 @@ def get_current_user(
             detail="User not recognised for this distributor",
         )
 
+    return user
+
+
+# ---------------------------------------------------------------------------
+# Optional acting user, for audit attribution on routes that only require a
+# tenant. If X-User-ID is sent it must be valid (401 otherwise); if absent,
+# the action is attributed to an unidentified USER. Same DEV-ONLY caveat as
+# above.
+# ---------------------------------------------------------------------------
+def get_optional_user(
+    x_user_id: UUID | None = Header(
+        default=None,
+        description="DEV ONLY: optional acting user id, recorded in audit logs.",
+    ),
+    distributor: Distributor = Depends(get_current_distributor),
+    session: Session = Depends(get_session),
+) -> User | None:
+    if x_user_id is None:
+        return None
+    return get_current_user(x_user_id, distributor, session)
+
+
+def get_actor(user: User | None = Depends(get_optional_user)) -> Actor:
+    return Actor.user(user) if user else ANONYMOUS_USER_ACTOR
+
+
+def require_owner(user: User = Depends(get_current_user)) -> User:
+    """Distributor administrators only (audit logs, outbox management)."""
+    if user.role != UserRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "OWNER_REQUIRED", "message": "Only distributor owners can do this"},
+        )
     return user

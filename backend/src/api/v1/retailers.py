@@ -5,17 +5,22 @@ from sqlmodel import Session, select
 
 from src.api.v1.errors import commit_or_409
 from src.core.database import get_session
-from src.core.security import get_current_distributor
+from src.core.request_context import Actor
+from src.core.security import get_actor, get_current_distributor
 from src.models.base import utc_now
 from src.models.distributor import Distributor
 from src.models.retailer import Retailer
 from src.schemas.retailer import RetailerCreate, RetailerRead, RetailerUpdate
+from src.services.audit_service import audit, changes, snapshot
+from src.services.event_service import record_domain_event
 
 
 router = APIRouter(
     prefix="/retailers",
     tags=["Retailers"],
 )
+
+AUDITED_FIELDS = ("name", "phone", "address", "credit_limit", "is_active")
 
 DUPLICATE_PHONE = {
     "uq_retailer_distributor_phone": "A retailer with this phone number already exists",
@@ -47,6 +52,7 @@ def _get_scoped_retailer(
 @router.post("/", response_model=RetailerRead, status_code=status.HTTP_201_CREATED)
 def create_retailer(
     retailer_in: RetailerCreate,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -56,6 +62,11 @@ def create_retailer(
     )
 
     session.add(retailer)
+    values = snapshot(retailer, AUDITED_FIELDS)
+    audit(session, actor, distributor.id, "retailer.created", "retailer", retailer.id,
+          new_values=values)
+    record_domain_event(session, distributor.id, "retailer.created", "retailer", retailer.id,
+                        {"retailer_id": retailer.id, **values})
     commit_or_409(session, DUPLICATE_PHONE)
     session.refresh(retailer)
 
@@ -97,6 +108,7 @@ def get_retailer(
 def update_retailer(
     retailer_id: UUID,
     retailer_in: RetailerUpdate,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -106,10 +118,15 @@ def update_retailer(
     if not updates:
         return retailer
 
+    before = snapshot(retailer, AUDITED_FIELDS)
     retailer.sqlmodel_update(updates)
     retailer.updated_at = utc_now()
 
     session.add(retailer)
+    old_values, new_values = changes(before, snapshot(retailer, AUDITED_FIELDS))
+    if new_values:
+        audit(session, actor, distributor.id, "retailer.updated", "retailer", retailer.id,
+              old_values=old_values, new_values=new_values)
     commit_or_409(session, DUPLICATE_PHONE)
     session.refresh(retailer)
 
@@ -119,6 +136,7 @@ def update_retailer(
 @router.delete("/{retailer_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_retailer(
     retailer_id: UUID,
+    actor: Actor = Depends(get_actor),
     distributor: Distributor = Depends(get_current_distributor),
     session: Session = Depends(get_session),
 ):
@@ -129,6 +147,8 @@ def delete_retailer(
         retailer.is_active = False
         retailer.updated_at = utc_now()
         session.add(retailer)
+        audit(session, actor, distributor.id, "retailer.deactivated", "retailer", retailer.id,
+              old_values={"is_active": True}, new_values={"is_active": False})
         session.commit()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)

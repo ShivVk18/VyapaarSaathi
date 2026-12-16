@@ -29,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from src.core.database import atomic
+from src.core.request_context import Actor
 from src.models.base import utc_now
 from src.models.conversation import (
     Conversation,
@@ -39,6 +40,8 @@ from src.models.conversation import (
 )
 from src.models.retailer import Retailer
 from src.models.user import User, UserRole
+from src.services.audit_service import audit
+from src.services.event_service import record_domain_event
 from src.services.exceptions import (
     ConflictError,
     InvalidInputError,
@@ -331,6 +334,11 @@ def assign(
             actor=actor, from_status=conversation.status,
             from_assigned_user_id=previous, reason=reason,
         )
+        audit(session, Actor.user(actor), distributor_id,
+              "conversation.assigned" if assignee_id else "conversation.unassigned",
+              "conversation", conversation.id,
+              old_values={"assigned_user_id": previous},
+              new_values={"assigned_user_id": assignee_id}, description=reason)
     session.refresh(conversation)
     return conversation
 
@@ -366,6 +374,19 @@ def handoff(
             from_status=previous_status, from_assigned_user_id=previous_assignee,
             reason=reason,
         )
+        audit(session, Actor.user(actor), distributor_id, "conversation.handoff_initiated",
+              "conversation", conversation.id,
+              old_values={"status": previous_status, "assigned_user_id": previous_assignee},
+              new_values={"status": conversation.status, "assigned_user_id": assignee.id},
+              description=reason)
+        record_domain_event(session, distributor_id, "conversation.handoff_requested",
+                            "conversation", conversation.id, {
+                                "conversation_id": conversation.id,
+                                "retailer_id": conversation.retailer_id,
+                                "assigned_user_id": assignee.id,
+                                "requested_by_user_id": actor.id,
+                                "reason": reason,
+                            })
     session.refresh(conversation)
     return conversation
 
@@ -397,6 +418,10 @@ def resume_ai(
             from_status=S.HANDOFF, from_assigned_user_id=conversation.assigned_user_id,
             reason=reason,
         )
+        audit(session, Actor.user(actor), distributor_id, "conversation.ai_resumed",
+              "conversation", conversation.id,
+              old_values={"status": S.HANDOFF}, new_values={"status": S.ACTIVE},
+              description=reason)
     session.refresh(conversation)
     return conversation
 
@@ -424,6 +449,10 @@ def close(
             from_assigned_user_id=conversation.assigned_user_id,
             reason=reason,
         )
+        audit(session, Actor.user(actor), distributor_id, "conversation.closed",
+              "conversation", conversation.id,
+              old_values={"status": previous_status}, new_values={"status": S.CLOSED},
+              description=reason)
     session.refresh(conversation)
     return conversation
 
