@@ -420,7 +420,8 @@ def confirm_draft(
         if order.status == OrderStatus.RECEIVED:
             if needs_approval:
                 approval_service.request_approval(session, distributor_id, order_id=order.id, user=user,
-                                                  reason=f"Credit limit exceeded (AI order draft {draft_id})")
+                                                  reason=f"Credit limit exceeded (AI order draft {draft_id})",
+                                                  reason_code="CREDIT_LIMIT_EXCEEDED")
             else:
                 try:
                     order_service.confirm_order(session, distributor_id, order.id, actor=Actor.user(user))
@@ -429,7 +430,8 @@ def confirm_draft(
                         raise
                     # The balance moved since validation: route to approval instead.
                     approval_service.request_approval(session, distributor_id, order_id=order.id, user=user,
-                                                      reason=f"Credit limit exceeded (AI order draft {draft_id})")
+                                                      reason=f"Credit limit exceeded (AI order draft {draft_id})",
+                                                  reason_code="CREDIT_LIMIT_EXCEEDED")
         elif order.status in (OrderStatus.CANCELLED, OrderStatus.REJECTED):
             raise ConflictError("ORDER_CLOSED", f"The order for this draft is {order.status.value}",
                                 order_id=str(order.id))

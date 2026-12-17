@@ -129,7 +129,8 @@ def test_default_handlers_process_real_order_events(client, session, headers, wo
         assert outbox_service.process_claimed(session, event_id, WORKER, registry=default_registry) == O.PUBLISHED
 
     handled = {r.handler_name for event_id in ids for r in receipts(session, event_id)}
-    assert handled == {"order_created_logger", "order_confirmed_logger", "inventory_adjusted_logger"}
+    assert handled == {"order_created_logger", "order_confirmed_logger", "inventory_adjusted_logger",
+                       "order_confirmed_notifier", "payment_due_recorder"}
 
 
 def test_worker_run_once(session, distributor_id, event_type):

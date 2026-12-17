@@ -6,10 +6,12 @@ from src.api.v1.auth import router as auth_router
 from src.api.v1.categories import router as categories_router
 from src.api.v1.conversations import router as conversations_router
 from src.api.v1.credit_ledger import router as credit_ledger_router
+from src.api.v1.dashboard import router as dashboard_router
 from src.api.v1.distributor import router as distributor_router
 from src.api.v1.errors import service_error_handler
 from src.api.v1.inventory import router as inventory_router
 from src.api.v1.messages import router as messages_router
+from src.api.v1.notifications import jobs_router, notifications_router, reminders_router, settings_router
 from src.api.v1.observability import audit_router, events_router, outbox_router
 from src.api.v1.orders import router as orders_router
 from src.api.v1.products import router as products_router
@@ -47,6 +49,11 @@ for router in (
     audit_router,
     events_router,
     outbox_router,
+    jobs_router,
+    reminders_router,
+    notifications_router,
+    settings_router,
+    dashboard_router,
 ):
     app.include_router(router, prefix="/api/v1")
 

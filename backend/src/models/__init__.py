@@ -37,6 +37,16 @@ from src.models.order_draft import (
     OrderDraftRevision,
 )
 from src.models.outbound_delivery import DeliveryStatus, OutboundDelivery, ReplyKind
+from src.models.background_job import BackgroundJob, JobStatus
+from src.models.notification import (
+    Notification,
+    NotificationAudience,
+    NotificationChannel,
+    NotificationLanguage,
+    NotificationSettings,
+    NotificationStatus,
+    NotificationType,
+)
 from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineAction
 
 __all__ = [
@@ -88,4 +98,13 @@ __all__ = [
     "OutboundDelivery",
     "DeliveryStatus",
     "ReplyKind",
+    "BackgroundJob",
+    "JobStatus",
+    "Notification",
+    "NotificationAudience",
+    "NotificationChannel",
+    "NotificationLanguage",
+    "NotificationSettings",
+    "NotificationStatus",
+    "NotificationType",
 ]

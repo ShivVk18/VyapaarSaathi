@@ -45,17 +45,25 @@ def lock_retailer(session: Session, distributor_id: UUID, retailer_id: UUID) -> 
     return retailer
 
 
+def signed_amount():
+    """
+    A ledger row's effect on what the retailer owes: PAYMENT reduces it,
+    CREDIT increases it, ADJUSTMENT is already signed. Every balance (here
+    and in dashboards) is SUM(signed_amount()).
+    """
+    return case(
+        (CreditLedger.transaction_type == TransactionType.PAYMENT, -CreditLedger.amount),
+        else_=CreditLedger.amount,
+    )
+
+
 def get_outstanding_balance(
     session: Session,
     distributor_id: UUID,
     retailer_id: UUID,
     as_of: datetime | None = None,
 ) -> Decimal:
-    signed_amount = case(
-        (CreditLedger.transaction_type == TransactionType.PAYMENT, -CreditLedger.amount),
-        else_=CreditLedger.amount,
-    )
-    statement = select(func.coalesce(func.sum(signed_amount), 0)).where(
+    statement = select(func.coalesce(func.sum(signed_amount()), 0)).where(
         CreditLedger.distributor_id == distributor_id,
         CreditLedger.retailer_id == retailer_id,
     )

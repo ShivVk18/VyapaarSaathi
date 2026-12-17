@@ -15,8 +15,11 @@ from src.schemas.inventory import (
     InventoryAdjust,
     InventoryCreate,
     InventoryRead,
+    InventoryThresholdUpdate,
     InventoryUpdate,
 )
+from src.models.base import utc_now
+from src.services.audit_service import audit
 from src.models.stock_movement import MovementType
 from src.services.inventory_service import InsufficientStockError, apply_stock_change
 
@@ -205,6 +208,32 @@ def set_stock_count(
     commit_or_409(session, STOCK_CONFLICTS)
     session.refresh(inventory)
 
+    return inventory
+
+
+@router.put("/{inventory_id}/low-stock-threshold", response_model=InventoryRead, dependencies=[Depends(require_permissions(P.INVENTORY_WRITE))])
+def set_low_stock_threshold(
+    inventory_id: UUID,
+    threshold_in: InventoryThresholdUpdate,
+    actor: Actor = Depends(get_actor),
+    distributor: Distributor = Depends(get_current_distributor),
+    session: Session = Depends(get_session),
+):
+    """
+    Low-stock threshold used by the dashboard (free stock at or below it).
+    null falls back to LOW_STOCK_DEFAULT_THRESHOLD. Does not change stock.
+    """
+    inventory = _get_scoped_inventory(session, distributor.id, inventory_id, lock=True)
+    previous = inventory.low_stock_threshold
+    if previous != threshold_in.low_stock_threshold:
+        inventory.low_stock_threshold = threshold_in.low_stock_threshold
+        inventory.updated_at = utc_now()
+        session.add(inventory)
+        audit(session, actor, distributor.id, "inventory.threshold_updated", "inventory", inventory.id,
+              old_values={"low_stock_threshold": previous},
+              new_values={"low_stock_threshold": inventory.low_stock_threshold})
+    session.commit()
+    session.refresh(inventory)
     return inventory
 
 

@@ -106,3 +106,5 @@ class UnknownSenderHandler:
 
 # Registers the WhatsApp delivery handler (message.outbound_queued).
 import src.services.outbound_message_service  # noqa: E402,F401
+# Registers the notification and reminder schedulers (and, through them, the job handlers).
+import src.events.notification_handlers  # noqa: E402,F401

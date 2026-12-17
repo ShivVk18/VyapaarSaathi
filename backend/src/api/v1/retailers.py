@@ -23,7 +23,8 @@ router = APIRouter(
     tags=["Retailers"],
 )
 
-AUDITED_FIELDS = ("name", "phone", "address", "credit_limit", "is_active")
+AUDITED_FIELDS = ("name", "phone", "address", "credit_limit", "is_active", "notifications_opt_out",
+                  "preferred_language")
 
 DUPLICATE_PHONE = {
     "uq_retailer_distributor_phone": "A retailer with this phone number already exists",

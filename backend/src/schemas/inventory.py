@@ -64,11 +64,20 @@ class InventoryAdjust(SQLModel):
         return self
 
 
+class InventoryThresholdUpdate(SQLModel):
+    """Low-stock threshold for dashboards; null = the configured default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    low_stock_threshold: Decimal | None = Field(ge=0, **QUANTITY)
+
+
 class InventoryRead(SQLModel):
     id: UUID
     distributor_id: UUID
     product_id: UUID
     available_quantity: Decimal
     reserved_quantity: Decimal
+    low_stock_threshold: Decimal | None = None
     created_at: datetime
     updated_at: datetime

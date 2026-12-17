@@ -1,0 +1,22 @@
+/** TanStack Query keys, grouped so mutations can invalidate whole areas. */
+export const qk = {
+  me: ["auth", "me"] as const,
+  distributor: ["distributor"] as const,
+  overview: ["analytics", "overview"] as const,
+  analytics: (name: string, params?: unknown) => ["analytics", name, params] as const,
+  orders: ["orders"] as const,
+  ordersList: (params: unknown) => ["orders", "list", params] as const,
+  order: (id: string) => ["orders", "detail", id] as const,
+  retailers: ["retailers"] as const,
+  retailer: (id: string) => ["retailers", "detail", id] as const,
+  products: ["products"] as const,
+  categories: ["categories"] as const,
+  inventory: ["inventory"] as const,
+  movements: (params: unknown) => ["inventory", "movements", params] as const,
+  approvals: ["approvals"] as const,
+  conversations: ["conversations"] as const,
+  conversation: (id: string) => ["conversations", "detail", id] as const,
+  credit: ["credit"] as const,
+  notifications: ["notifications"] as const,
+  notificationSettings: ["notification-settings"] as const,
+}

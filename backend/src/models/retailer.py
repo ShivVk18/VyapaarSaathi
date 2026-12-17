@@ -11,6 +11,7 @@ from sqlmodel import (
 )
 
 from src.models.base import BaseModel
+from src.models.notification import NotificationLanguage
 
 if TYPE_CHECKING:
     from src.models.distributor import Distributor
@@ -44,6 +45,12 @@ class Retailer(BaseModel, table=True):
     )
 
     is_active: bool = Field(default=True)
+
+    # Proactive notifications (confirmations, status updates, reminders) are
+    # not sent to a retailer who opted out. Replies in a conversation still are.
+    notifications_opt_out: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    # None = the distributor's default language.
+    preferred_language: NotificationLanguage | None = Field(default=None)
 
     distributor: "Distributor" = Relationship(back_populates="retailers")
 

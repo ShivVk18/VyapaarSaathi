@@ -39,6 +39,10 @@ conversations:read              x      x    GET conversations, messages, history
 conversations:participate       x      x    create, message, hand off, claim/release
                                             for self, resume/close own handoffs
 conversations:manage            x           assign anyone, act on others' handoffs
+jobs:manage                     x           GET /jobs, retry failed, cancel pending jobs
+notifications:read              x      x    GET /notifications, /reminders, settings; mark read
+notifications:manage            x           PUT /notification-settings
+dashboard:read                  x      x    GET /dashboard/* (credit figures also need credit:read)
 -----------------------------------------------------------------------------
 """
 
@@ -74,6 +78,10 @@ class Permission(str, Enum):
     CONVERSATIONS_READ = "conversations:read"
     CONVERSATIONS_PARTICIPATE = "conversations:participate"
     CONVERSATIONS_MANAGE = "conversations:manage"
+    JOBS_MANAGE = "jobs:manage"
+    NOTIFICATIONS_READ = "notifications:read"
+    NOTIFICATIONS_MANAGE = "notifications:manage"
+    DASHBOARD_READ = "dashboard:read"
 
 
 P = Permission
@@ -88,6 +96,8 @@ _STAFF = frozenset({
     P.APPROVALS_READ, P.APPROVALS_REQUEST,
     P.EVENTS_READ,
     P.CONVERSATIONS_READ, P.CONVERSATIONS_PARTICIPATE,
+    P.NOTIFICATIONS_READ,
+    P.DASHBOARD_READ,
 })
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {

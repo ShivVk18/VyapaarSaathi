@@ -604,5 +604,7 @@ def change_status(
         session.add(order)
         audit(session, actor, distributor_id, "order.status_changed", "order", order.id,
               old_values={"status": previous}, new_values={"status": target})
+        record_domain_event(session, distributor_id, "order.status_changed", "order", order.id,
+                            _order_facts(order, previous_status=previous))
     session.refresh(order)
     return order

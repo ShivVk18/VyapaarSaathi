@@ -29,6 +29,10 @@ class Inventory(BaseModel, table=True):
             "reserved_quantity >= 0",
             name="ck_inventory_reserved_nonnegative",
         ),
+        CheckConstraint(
+            "low_stock_threshold IS NULL OR low_stock_threshold >= 0",
+            name="ck_inventory_low_stock_threshold_nonnegative",
+        ),
     )
 
     distributor_id: UUID = Field(
@@ -49,6 +53,14 @@ class Inventory(BaseModel, table=True):
 
     reserved_quantity: Decimal = Field(
         default=Decimal("0"),
+        sa_type=Numeric(14, 3),
+        ge=0,
+    )
+
+    # At or below this free (available) quantity the product counts as low
+    # stock in dashboards. None = settings.LOW_STOCK_DEFAULT_THRESHOLD.
+    low_stock_threshold: Decimal | None = Field(
+        default=None,
         sa_type=Numeric(14, 3),
         ge=0,
     )

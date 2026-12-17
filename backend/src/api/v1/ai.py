@@ -13,7 +13,7 @@ from src.core.database import get_session
 from src.core.permissions import P
 from src.core.security import get_current_active_user, require_permissions
 from src.models.ai_analysis import AIMessageAnalysis
-from src.models.order_draft import OrderDraft
+from src.models.order_draft import DraftStatus, OrderDraft
 from src.models.retailer import Retailer
 from src.models.user import User
 from src.schemas.ai import (
@@ -151,6 +151,30 @@ def validate(
         credit_limit_exceeded=report.credit_limit_exceeded,
         suggested_reply=decision.reply,
     )
+
+
+@router.get("/order-drafts", response_model=list[DraftOut],
+            dependencies=[Depends(require_permissions(P.ORDERS_READ))])
+def list_drafts(
+    conversation_id: UUID | None = Query(default=None),
+    retailer_id: UUID | None = Query(default=None),
+    status: DraftStatus | None = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    """Drafts of the caller's tenant, newest first, so a conversation view
+    can show the order the AI is building without guessing draft ids."""
+    stmt = select(OrderDraft).where(OrderDraft.distributor_id == user.distributor_id)
+    if conversation_id:
+        stmt = stmt.where(OrderDraft.conversation_id == conversation_id)
+    if retailer_id:
+        stmt = stmt.where(OrderDraft.retailer_id == retailer_id)
+    if status:
+        stmt = stmt.where(OrderDraft.status == status)
+    stmt = stmt.order_by(OrderDraft.created_at.desc(), OrderDraft.id).offset(skip).limit(limit)
+    return [_draft_out(session, d) for d in session.exec(stmt).all()]
 
 
 @router.get("/order-drafts/{draft_id}", response_model=DraftOut,

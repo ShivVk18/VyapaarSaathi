@@ -27,6 +27,7 @@ class ReplyKind(str, Enum):
     HANDOFF_NOTICE = "HANDOFF_NOTICE"
     FALLBACK = "FALLBACK"
     STAFF_REPLY = "STAFF_REPLY"
+    NOTIFICATION = "NOTIFICATION"  # proactive: confirmations, status updates, reminders
 
 
 class OutboundDelivery(BaseModel, table=True):

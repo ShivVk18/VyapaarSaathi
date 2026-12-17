@@ -61,7 +61,12 @@ def request_approval(
     order_id: UUID,
     user: User,
     reason: str,
+    reason_code: str | None = None,
 ) -> Approval:
+    """
+    RECEIVED -> PENDING_APPROVAL. `reason_code` classifies the request for
+    notifications (e.g. CREDIT_LIMIT_EXCEEDED); `reason` is the free text.
+    """
     try:
         with atomic(session):
             try:
@@ -94,6 +99,11 @@ def request_approval(
             session.add(order)
             audit(session, Actor.user(user), distributor_id, "approval.requested", "approval",
                   approval.id, new_values={"order_id": order.id, "reason": reason})
+            record_domain_event(session, distributor_id, "approval.requested", "approval", approval.id, {
+                "approval_id": approval.id, "order_id": order.id, "order_number": order.order_number,
+                "retailer_id": order.retailer_id, "total_amount": order.total_amount,
+                "reason_code": reason_code, "requested_by": user.id,
+            })
     except IntegrityError as exc:
         if "uq_approval_order_pending" in str(exc.orig):
             raise ConflictError(

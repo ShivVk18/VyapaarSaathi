@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
@@ -35,6 +36,23 @@ class Settings(BaseSettings):
     OUTBOX_LEASE_SECONDS: int = 300
     OUTBOX_BATCH_SIZE: int = 50
     OUTBOX_POLL_INTERVAL_SECONDS: float = 2.0
+
+    # Background jobs (src.workers.job_worker): notifications and reminders.
+    JOB_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=50)
+    JOB_BACKOFF_BASE_SECONDS: float = 10.0
+    JOB_BACKOFF_MAX_SECONDS: float = 3600.0
+    # A PROCESSING job whose lease ran out is treated as a crashed worker.
+    JOB_LEASE_SECONDS: int = Field(default=300, ge=10)
+    JOB_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
+    JOB_POLL_INTERVAL_SECONDS: float = 2.0
+
+    # Dashboard analytics.
+    # Free stock at or below this counts as low stock, unless the product's
+    # inventory row sets its own low_stock_threshold.
+    LOW_STOCK_DEFAULT_THRESHOLD: Decimal = Field(default=Decimal("10"), ge=0, max_digits=14, decimal_places=3)
+    # Upper bound for one analytics query, so a heavy report cannot hold a
+    # connection (it takes no row locks, so it never blocks order processing).
+    DASHBOARD_STATEMENT_TIMEOUT_MS: int = Field(default=10_000, ge=100, le=120_000)
 
     # --- AI order processing -----------------------------------------------
     # "none" runs the deterministic rule engine only (no external calls).

@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import ConfigDict, StringConstraints, field_validator
 from sqlmodel import Field, SQLModel
 
+from src.models.notification import NotificationLanguage
+
 
 # Digits with an optional leading "+", e.g. "9876543210" or "+919876543210".
 PhoneNumber = Annotated[
@@ -42,8 +44,12 @@ class RetailerUpdate(SQLModel):
         max_digits=12,
         decimal_places=2,
     )
+    # Proactive WhatsApp notifications and reminders (not conversation replies).
+    notifications_opt_out: bool | None = None
+    # null = the distributor's default language.
+    preferred_language: NotificationLanguage | None = None
 
-    @field_validator("name", "phone", "credit_limit")
+    @field_validator("name", "phone", "credit_limit", "notifications_opt_out")
     @classmethod
     def reject_explicit_null(cls, value):
         # Omit a field to leave it unchanged; these columns cannot be null.
@@ -60,4 +66,6 @@ class RetailerRead(SQLModel):
     address: str | None
     credit_limit: Decimal
     is_active: bool
+    notifications_opt_out: bool = False
+    preferred_language: NotificationLanguage | None = None
     created_at: datetime

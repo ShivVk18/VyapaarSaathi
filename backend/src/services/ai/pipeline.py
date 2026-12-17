@@ -483,6 +483,13 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
         if outcome.human_reason:
             record_domain_event(session, distributor_id, "ai.human_handoff_recommended", "conversation",
                                 conversation.id, {**facts, "reason": outcome.human_reason})
+        if outcome.decision in (DecisionOutcome.OUT_OF_STOCK, DecisionOutcome.ALTERNATIVE_AVAILABLE):
+            # Staff notification (STOCK_EXCEPTION); one per draft, see notification handlers.
+            record_domain_event(session, distributor_id, "inventory.stock_exception", "conversation",
+                                conversation.id, {"conversation_id": conversation.id,
+                                                  "retailer_id": conversation.retailer_id,
+                                                  "message_id": message.id, "draft_id": analysis.draft_id,
+                                                  "decision": outcome.decision})
         if flags:
             record_domain_event(session, distributor_id, "ai.security_flagged", "ai_message_analysis",
                                 analysis.id, {"message_id": message.id, "flags": flags})

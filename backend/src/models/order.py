@@ -4,7 +4,7 @@ from decimal import Decimal
 from enum import Enum
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, Numeric, UniqueConstraint
+from sqlalchemy import CheckConstraint, Numeric, UniqueConstraint, Index
 from sqlmodel import Field, Relationship
 
 from src.models.base import BaseModel
@@ -41,6 +41,8 @@ class Order(BaseModel, table=True):
             name="uq_order_distributor_idempotency_key",
         ),
         CheckConstraint("total_amount >= 0", name="ck_order_total_nonnegative"),
+        # Date-range analytics per tenant (dashboard sales, order trends).
+        Index("ix_orders_distributor_created", "distributor_id", "created_at"),
     )
 
     distributor_id: UUID = Field(

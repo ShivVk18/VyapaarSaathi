@@ -446,3 +446,12 @@ def test_extract_order_endpoint_is_stateless(client, headers):
     assert [(i["product_mention"], i["quantity"], i["unit_mention"]) for i in data["extraction"]["items"]] == [
         ("Maggi", "2", "carton"), ("tel", "5", "dabba"), ("Parle G", "10", None)]
     assert all(Decimal(i["quantity"]) for i in data["extraction"]["items"])
+
+
+def test_list_drafts_by_conversation_is_tenant_scoped(client, headers, world, other_headers):
+    cid = world.conversation["id"]
+    draft_id = say(client, headers, cid, "2 carton maggi")["draft"]["id"]
+    r = client.get(f"{AI}/order-drafts", params={"conversation_id": cid}, headers=headers)
+    assert r.status_code == 200 and [d["id"] for d in r.json()] == [draft_id]
+    assert client.get(f"{AI}/order-drafts", params={"status": "CANCELLED"}, headers=headers).json() == []
+    assert client.get(f"{AI}/order-drafts", params={"conversation_id": cid}, headers=other_headers).json() == []
