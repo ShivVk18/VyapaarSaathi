@@ -29,6 +29,14 @@ from src.models.audit_log import ActorType, AuditLog
 from src.models.domain_event import DomainEvent
 from src.models.outbox_event import OutboxEvent, OutboxHandlerReceipt, OutboxStatus
 from src.models.refresh_session import RefreshSession, RevocationReason
+from src.models.order_draft import (
+    DecisionOutcome,
+    DraftChangeSource,
+    DraftStatus,
+    OrderDraft,
+    OrderDraftRevision,
+)
+from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineAction
 
 __all__ = [
     "Distributor",
@@ -68,4 +76,12 @@ __all__ = [
     "OutboxStatus",
     "RefreshSession",
     "RevocationReason",
+    "OrderDraft",
+    "OrderDraftRevision",
+    "DraftStatus",
+    "DecisionOutcome",
+    "DraftChangeSource",
+    "AIMessageAnalysis",
+    "AnalysisStatus",
+    "EngineAction",
 ]

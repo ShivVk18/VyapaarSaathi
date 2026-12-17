@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.168.1",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.10",
     "pwdlib[argon2]>=0.4.2",
     "pydantic>=2.14.4",
@@ -31,4 +32,10 @@ build-backend = "uv_build"
 dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+markers = [
+    "ai_eval: deterministic AI evaluation suites (run in CI)",
+    "model_eval: evaluations that call a real LLM; skipped unless AI_EVAL_PROVIDER is set",
 ]

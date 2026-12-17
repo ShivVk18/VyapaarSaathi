@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from src.api.v1.ai import router as ai_router
 from src.api.v1.approvals import router as approvals_router
 from src.api.v1.auth import router as auth_router
 from src.api.v1.categories import router as categories_router
@@ -41,6 +42,7 @@ for router in (
     approvals_router,
     conversations_router,
     messages_router,
+    ai_router,
     webhooks_router,
     audit_router,
     events_router,

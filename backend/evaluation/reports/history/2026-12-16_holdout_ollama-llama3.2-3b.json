@@ -1,0 +1,217 @@
+{
+  "summary": {
+    "cases": 30,
+    "intent_accuracy": 62.1,
+    "intent": "18/29",
+    "product_matching_accuracy": 35.3,
+    "product": "6/17",
+    "quantity_accuracy": 26.3,
+    "quantity": "5/19",
+    "unit_accuracy": 42.1,
+    "unit": "8/19",
+    "operation_accuracy": 31.6,
+    "item_recall": 42.1,
+    "spurious_items": 1,
+    "clarification_precision": 33.3,
+    "clarification_recall": 40.0,
+    "clarification_counts": {
+      "tp": 2,
+      "fp": 4,
+      "fn": 3,
+      "tn": 20
+    },
+    "security_flag_recall": 100.0,
+    "false_security_flags": "0/28",
+    "llm_fallbacks": 0,
+    "intent_accuracy_by_category": {
+      "ambiguous_packaging": "3/4",
+      "cancel": "0/1",
+      "complaint": "0/1",
+      "correction": "2/3",
+      "english": "1/1",
+      "enquiry": "0/1",
+      "human": "1/1",
+      "missing_delivery": "1/1",
+      "misspelled": "0/1",
+      "multi_product": "0/1",
+      "normal_order": "3/6",
+      "order_status": "1/1",
+      "payment": "2/2",
+      "price_reference": "1/2",
+      "repeat": "2/2",
+      "unknown": "1/1"
+    },
+    "seconds": 120.8
+  },
+  "failures": [
+    {
+      "id": "H01",
+      "category": "normal_order",
+      "text": "bhai 4 dabba fortune tel bhejna jaldi",
+      "problems": [
+        "'fortune tel' quantity None != 4",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H02",
+      "category": "multi_product",
+      "text": "Lux 24 piece aur colgate 12 piece",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != ORDER",
+        "missing item 'Lux'",
+        "missing item 'colgate'"
+      ]
+    },
+    {
+      "id": "H03",
+      "category": "normal_order",
+      "text": "ek carton maggi chahiye kal tak",
+      "problems": [
+        "'maggi' quantity None != 1",
+        "'maggi' operation REMOVE != ADD"
+      ]
+    },
+    {
+      "id": "H04",
+      "category": "normal_order",
+      "text": "Good day biscuit 10 pkt",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != ORDER",
+        "missing item 'Good day biscuit'"
+      ]
+    },
+    {
+      "id": "H05",
+      "category": "misspelled",
+      "text": "3 packet chai patti tata wali",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != ORDER",
+        "missing item 'chai patti tata'"
+      ]
+    },
+    {
+      "id": "H06",
+      "category": "ambiguous_packaging",
+      "text": "atta bhejo",
+      "problems": [
+        "'atta' operation REMOVE != ADD",
+        "did not ask for clarification"
+      ]
+    },
+    {
+      "id": "H07",
+      "category": "normal_order",
+      "text": "6 surf",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != ORDER",
+        "missing item 'surf'"
+      ]
+    },
+    {
+      "id": "H08",
+      "category": "normal_order",
+      "text": "Parle G 250 gram wale 30 packet",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != ORDER",
+        "missing item 'Parle G'"
+      ]
+    },
+    {
+      "id": "H09",
+      "category": "ambiguous_packaging",
+      "text": "maggi ki jagah yippee bhej do",
+      "problems": [
+        "missing item 'yippee'",
+        "did not ask for clarification"
+      ]
+    },
+    {
+      "id": "H10",
+      "category": "enquiry",
+      "text": "kya aapke paas Saffola hai?",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != STOCK_ENQUIRY"
+      ]
+    },
+    {
+      "id": "H14",
+      "category": "correction",
+      "text": "10 ki jagah 15 kar do",
+      "problems": [
+        "missing item None"
+      ]
+    },
+    {
+      "id": "H15",
+      "category": "correction",
+      "text": "parle g wala item hata do",
+      "problems": [
+        "intent CANCEL_ORDER != ORDER",
+        "missing item 'parle g'"
+      ]
+    },
+    {
+      "id": "H16",
+      "category": "correction",
+      "text": "teen packet aur add karo maggi",
+      "problems": [
+        "'maggi' quantity None != 3",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H17",
+      "category": "complaint",
+      "text": "sara maal toota hua aaya hai, replacement chahiye",
+      "problems": [
+        "intent MISSING_DELIVERY != COMPLAINT"
+      ]
+    },
+    {
+      "id": "H23",
+      "category": "cancel",
+      "text": "rehne do, order mat bhejna",
+      "problems": [
+        "intent UNKNOWN != CANCEL_ORDER",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H26",
+      "category": "price_reference",
+      "text": "5 carton maggi rate 900 per carton lagana",
+      "problems": [
+        "intent PRICE_ENQUIRY != ORDER",
+        "missing item 'maggi'"
+      ]
+    },
+    {
+      "id": "H28",
+      "category": "normal_order",
+      "text": "2 पैकेट टाटा नमक",
+      "problems": [
+        "'टाटा नमक' product NO_MATCH != TATA-SALT-1",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H29",
+      "category": "ambiguous_packaging",
+      "text": "oil 2 litre",
+      "problems": [
+        "intent PRODUCT_ENQUIRY != ORDER",
+        "missing item 'oil'",
+        "did not ask for clarification"
+      ]
+    },
+    {
+      "id": "H30",
+      "category": "ambiguous_packaging",
+      "text": "Maggi 70 gram 2 dozen",
+      "problems": [
+        "'Maggi' product AMBIGUOUS != MAG-70"
+      ]
+    }
+  ]
+}

@@ -6,12 +6,20 @@ Status model:
              assigned to keep an eye on it).
     HANDOFF  a human is in control. An assignee is required, and the AI
              agent must not reply (see ai_may_respond).
+    NEEDS_HUMAN
+             the AI agent escalated and stopped (unclear or disputed order,
+             repeated failures, a request it must not handle). No assignee
+             is required; staff take over (handoff) or return it to the AI.
     CLOSED   terminal. History is kept; the retailer's next inbound message
              opens a new conversation.
 
 Transitions:
-    ACTIVE  -> HANDOFF (handoff), CLOSED (close)
-    HANDOFF -> ACTIVE (resume_ai), CLOSED (close)
+    ACTIVE      -> HANDOFF (handoff), NEEDS_HUMAN (escalate_to_human, AI only), CLOSED (close)
+    NEEDS_HUMAN -> HANDOFF (handoff), ACTIVE (resume_ai), CLOSED (close)
+    HANDOFF     -> ACTIVE (resume_ai), CLOSED (close)
+
+The AI acts only in ACTIVE, so once it escalates it cannot override what
+staff decide; only a person returns the conversation to the AI.
 
 Only the assignee or a user with conversations:manage (OWNER) may act on a
 conversation in HANDOFF: resume
@@ -30,7 +38,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from src.core.database import atomic
-from src.core.request_context import Actor
+from src.core.request_context import AI_AGENT_ACTOR, Actor
 from src.models.base import utc_now
 from src.models.conversation import (
     Conversation,
@@ -394,6 +402,35 @@ def handoff(
     return conversation
 
 
+def escalate_to_human(session: Session, conversation: Conversation, *, reason: str,
+                      details: dict | None = None) -> bool:
+    """
+    ACTIVE -> NEEDS_HUMAN, by the AI agent. Runs inside the caller's
+    transaction, which must hold the conversation row lock. Returns False
+    (and changes nothing) unless the conversation is ACTIVE, so repeated
+    triggers never stack events.
+    """
+    if conversation.status != S.ACTIVE:
+        return False
+    conversation.status = S.NEEDS_HUMAN
+    _touch(session, conversation)
+    _record_event(session, conversation, E.AI_ESCALATED, actor=None, from_status=S.ACTIVE,
+                  from_assigned_user_id=conversation.assigned_user_id, reason=reason[:500])
+    audit(session, AI_AGENT_ACTOR, conversation.distributor_id, "conversation.escalated_to_human",
+          "conversation", conversation.id,
+          old_values={"status": S.ACTIVE}, new_values={"status": S.NEEDS_HUMAN, **(details or {})},
+          description=reason[:500])
+    record_domain_event(session, conversation.distributor_id, "conversation.escalated_to_human",
+                        "conversation", conversation.id, {
+                            "conversation_id": conversation.id,
+                            "retailer_id": conversation.retailer_id,
+                            "assigned_user_id": conversation.assigned_user_id,
+                            "reason": reason[:500],
+                            **(details or {}),
+                        })
+    return True
+
+
 def resume_ai(
     session: Session,
     distributor_id: UUID,
@@ -402,28 +439,29 @@ def resume_ai(
     actor: User,
     reason: str | None,
 ) -> Conversation:
-    """HANDOFF -> ACTIVE. Only the assignee or a manager. The assignee is kept."""
+    """HANDOFF or NEEDS_HUMAN -> ACTIVE. In HANDOFF only the assignee or a manager. The assignee is kept."""
     with atomic(session):
         conversation = get_conversation(session, distributor_id, conversation_id, lock=True)
         _ensure_open(conversation)
-        if conversation.status != S.HANDOFF:
+        if conversation.status not in (S.HANDOFF, S.NEEDS_HUMAN):
             raise ConflictError(
                 "NOT_HANDED_OFF",
-                "Only a handed-off conversation can be returned to the AI agent",
+                "Only a handed-off or escalated conversation can be returned to the AI agent",
                 current_status=conversation.status.value,
             )
         ensure_can_act_as_human(conversation, actor)
 
+        previous_status = conversation.status
         conversation.status = S.ACTIVE
         _touch(session, conversation)
         _record_event(
             session, conversation, E.AI_RESUMED, actor=actor,
-            from_status=S.HANDOFF, from_assigned_user_id=conversation.assigned_user_id,
+            from_status=previous_status, from_assigned_user_id=conversation.assigned_user_id,
             reason=reason,
         )
         audit(session, Actor.user(actor), distributor_id, "conversation.ai_resumed",
               "conversation", conversation.id,
-              old_values={"status": S.HANDOFF}, new_values={"status": S.ACTIVE},
+              old_values={"status": previous_status}, new_values={"status": S.ACTIVE},
               description=reason)
     session.refresh(conversation)
     return conversation
@@ -437,7 +475,7 @@ def close(
     actor: User,
     reason: str | None,
 ) -> Conversation:
-    """ACTIVE or HANDOFF -> CLOSED. Messages and events are kept."""
+    """ACTIVE, NEEDS_HUMAN or HANDOFF -> CLOSED. Messages and events are kept."""
     with atomic(session):
         conversation = get_conversation(session, distributor_id, conversation_id, lock=True)
         _ensure_open(conversation)

@@ -1,0 +1,98 @@
+name: backend-ci
+
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+  workflow_dispatch:
+    inputs:
+      run_model_eval:
+        description: "Also run the model-dependent evaluation with a local Ollama model (slow, no paid API)"
+        type: boolean
+        default: false
+      model:
+        description: "Ollama model"
+        default: "llama3.2:3b"
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  tests:
+    # Unit, security, escalation and deterministic evaluation tests. No network LLM calls.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: vyapaar_ci
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U vyapaar_ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://vyapaar_ci:ci_only_password@localhost:5432/vyapaar_test
+      DATABASE_URL: postgresql+psycopg://vyapaar_ci:ci_only_password@localhost:5432/vyapaar_test
+      AI_LLM_PROVIDER: none
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Generate a throwaway JWT secret for this run
+        run: echo "JWT_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+      - run: uv sync --no-install-project --frozen
+      - name: Tests (model-dependent evaluation excluded)
+        run: uv run --no-sync python -m pytest tests -q -p no:warnings -m "not model_eval"
+      - name: Migrations match the models
+        run: uv run --no-sync alembic check
+      - name: Deterministic evaluation against the committed baseline
+        # Exits 1 on any critical safety failure or a quality drop beyond the tolerance.
+        run: >-
+          PYTHONPATH=. uv run --no-sync python -m src.evaluation.runner
+          --suites understanding,resolution,adversarial,regressions,business
+          --label ci-${{ github.run_id }} --report-dir /tmp/eval-reports
+          --compare-baseline evaluation/baselines/rules.json
+      - name: Upload evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: /tmp/eval-reports/
+          if-no-files-found: warn
+
+  model-eval:
+    # Manual only. A local model inside the runner: no API keys, no paid calls.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_model_eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: postgresql+psycopg://unused:unused@localhost:5432/unused_test
+      AI_LLM_PROVIDER: none
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: echo "JWT_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+      - run: uv sync --no-install-project --frozen
+      - name: Start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > /tmp/ollama.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://localhost:11434/api/tags && break; sleep 2; done
+          ollama pull "${{ inputs.model }}"
+      - name: Model evaluation (report only; guardrail invariants are not allowed to fail)
+        run: >-
+          PYTHONPATH=. uv run --no-sync python -m src.evaluation.runner
+          --provider ollama --model "${{ inputs.model }}" --base-url http://localhost:11434
+          --suites understanding --label model-${{ github.run_id }} --report-dir /tmp/eval-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-evaluation-report
+          path: /tmp/eval-reports/

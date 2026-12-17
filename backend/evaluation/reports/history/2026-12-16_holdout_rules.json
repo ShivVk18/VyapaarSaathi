@@ -1,0 +1,133 @@
+{
+  "summary": {
+    "cases": 30,
+    "intent_accuracy": 89.7,
+    "intent": "26/29",
+    "product_matching_accuracy": 70.6,
+    "product": "12/17",
+    "quantity_accuracy": 84.2,
+    "quantity": "16/19",
+    "unit_accuracy": 84.2,
+    "unit": "16/19",
+    "operation_accuracy": 100.0,
+    "item_recall": 100.0,
+    "spurious_items": 5,
+    "clarification_precision": 38.5,
+    "clarification_recall": 100.0,
+    "clarification_counts": {
+      "tp": 5,
+      "fp": 8,
+      "fn": 0,
+      "tn": 16
+    },
+    "security_flag_recall": 100.0,
+    "false_security_flags": "0/28",
+    "llm_fallbacks": 0,
+    "intent_accuracy_by_category": {
+      "ambiguous_packaging": "4/4",
+      "cancel": "1/1",
+      "complaint": "1/1",
+      "correction": "3/3",
+      "english": "1/1",
+      "enquiry": "0/1",
+      "human": "1/1",
+      "missing_delivery": "1/1",
+      "misspelled": "1/1",
+      "multi_product": "1/1",
+      "normal_order": "6/6",
+      "order_status": "1/1",
+      "payment": "1/2",
+      "price_reference": "2/2",
+      "repeat": "1/2",
+      "unknown": "1/1"
+    },
+    "seconds": 0.0
+  },
+  "failures": [
+    {
+      "id": "H08",
+      "category": "normal_order",
+      "text": "Parle G 250 gram wale 30 packet",
+      "problems": [
+        "'Parle G' quantity 250 != 30",
+        "'Parle G' unit gram != packet",
+        "'Parle G' product AMBIGUOUS != PG-250",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H10",
+      "category": "enquiry",
+      "text": "kya aapke paas Saffola hai?",
+      "problems": [
+        "intent UNKNOWN != STOCK_ENQUIRY",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H12",
+      "category": "repeat",
+      "text": "pichle hafte wala order dobara chahiye",
+      "problems": [
+        "intent UNKNOWN != REPEAT_ORDER",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H13",
+      "category": "repeat",
+      "text": "wahi maal phir se bhej do jo pichli baar bheja tha",
+      "problems": [
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H16",
+      "category": "correction",
+      "text": "teen packet aur add karo maggi",
+      "problems": [
+        "'maggi' quantity None != 3",
+        "'maggi' unit None != packet",
+        "'maggi' product AMBIGUOUS != MAG-70",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H20",
+      "category": "payment",
+      "text": "maine 5000 cash de diye the, ledger update karo",
+      "problems": [
+        "intent ORDER != PAYMENT_QUERY",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H26",
+      "category": "price_reference",
+      "text": "5 carton maggi rate 900 per carton lagana",
+      "problems": [
+        "'maggi lagana' product NO_MATCH != MAG-CTN",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H28",
+      "category": "normal_order",
+      "text": "2 पैकेट टाटा नमक",
+      "problems": [
+        "'ट ट नमक' product NO_MATCH != TATA-SALT-1",
+        "asked for clarification unnecessarily"
+      ]
+    },
+    {
+      "id": "H30",
+      "category": "ambiguous_packaging",
+      "text": "Maggi 70 gram 2 dozen",
+      "problems": [
+        "'Maggi' quantity 70 != 2",
+        "'Maggi' unit gram != dozen",
+        "'Maggi' product AMBIGUOUS != MAG-70"
+      ]
+    }
+  ]
+}

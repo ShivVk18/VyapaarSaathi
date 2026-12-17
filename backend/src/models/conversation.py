@@ -25,6 +25,9 @@ class ConversationStatus(str, Enum):
     CLOSED = "CLOSED"
     # A human staff member is in control; the AI agent must not reply.
     HANDOFF = "HANDOFF"
+    # The AI agent escalated (it could not or must not handle the
+    # conversation) and stopped; waiting for staff to take over or resume.
+    NEEDS_HUMAN = "NEEDS_HUMAN"
 
 
 class Conversation(BaseModel, table=True):
@@ -92,6 +95,7 @@ class ConversationEventType(str, Enum):
     HANDOFF = "HANDOFF"
     AI_RESUMED = "AI_RESUMED"
     CLOSED = "CLOSED"
+    AI_ESCALATED = "AI_ESCALATED"
 
 
 class ConversationEvent(SQLModel, table=True):

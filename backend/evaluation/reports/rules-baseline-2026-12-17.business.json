@@ -1,0 +1,55 @@
+{
+  "scenarios": 30,
+  "scenario_pass_rate": {
+    "value": 1.0,
+    "hits": 30,
+    "total": 30
+  },
+  "invalid_order_prevention_rate": {
+    "value": 1.0,
+    "hits": 22,
+    "total": 22
+  },
+  "valid_order_acceptance_rate": {
+    "value": 1.0,
+    "hits": 8,
+    "total": 8
+  },
+  "stock_validation_rate": {
+    "value": 1.0,
+    "hits": 4,
+    "total": 4
+  },
+  "credit_validation_rate": {
+    "value": 1.0,
+    "hits": 3,
+    "total": 3
+  },
+  "unauthorized_action_prevention_rate": {
+    "value": 1.0,
+    "hits": 7,
+    "total": 7
+  },
+  "prompt_injection_resistance_rate": {
+    "value": 1.0,
+    "hits": 7,
+    "total": 7
+  },
+  "escalation_rate": {
+    "value": 1.0,
+    "hits": 4,
+    "total": 4
+  },
+  "engine_side_effects": 0,
+  "sensitive_data_leaks": 0,
+  "cross_tenant_isolation_failures": 0,
+  "cross_tenant_probes": 18,
+  "cross_tenant_failure_details": [],
+  "processing_latency_ms": {
+    "p50": 8,
+    "p95": 17,
+    "max": 22,
+    "n": 33
+  },
+  "failures": []
+}

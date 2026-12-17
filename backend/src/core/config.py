@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,6 +35,70 @@ class Settings(BaseSettings):
     OUTBOX_LEASE_SECONDS: int = 300
     OUTBOX_BATCH_SIZE: int = 50
     OUTBOX_POLL_INTERVAL_SECONDS: float = 2.0
+
+    # --- AI order processing -----------------------------------------------
+    # "none" runs the deterministic rule engine only (no external calls).
+    # "openai" speaks the OpenAI-compatible Chat Completions API (OpenAI or
+    # any compatible server via AI_LLM_BASE_URL); "ollama" the Ollama API.
+    AI_LLM_PROVIDER: Literal["none", "openai", "ollama"] = "none"
+    AI_LLM_MODEL: str | None = None
+    AI_LLM_BASE_URL: str | None = None
+    AI_LLM_API_KEY: SecretStr | None = None
+    # How structured output is requested: "auto" picks the provider's best
+    # supported mode; "prompt" only asks for JSON in the prompt (for models
+    # without native structured output). Output is always Pydantic-validated.
+    AI_LLM_STRUCTURED_OUTPUT: Literal["auto", "json_schema", "json_object", "prompt"] = "auto"
+    AI_LLM_TIMEOUT_SECONDS: float = Field(default=20.0, gt=0, le=120)
+    AI_LLM_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    AI_LLM_TEMPERATURE: float = Field(default=0.0, ge=0, le=1)
+    # Longer retailer messages are truncated before analysis.
+    AI_MAX_MESSAGE_CHARS: int = Field(default=2000, ge=100, le=10000)
+    # Upper bound for one line's quantity; larger values need a human.
+    AI_MAX_LINE_QUANTITY: int = Field(default=10000, ge=1)
+    # An identical order from the same retailer within this window is
+    # treated as a possible duplicate and needs explicit confirmation.
+    AI_DUPLICATE_ORDER_WINDOW_MINUTES: int = Field(default=30, ge=0)
+    # A message stuck in analysis longer than this may be re-claimed.
+    AI_PROCESSING_LEASE_SECONDS: int = Field(default=300, ge=30)
+    # A malformed model answer is re-asked this many times (0 = rejected at
+    # once and the deterministic fallback is used).
+    AI_LLM_REPAIR_ATTEMPTS: int = Field(default=0, ge=0, le=2)
+    # Circuit breaker: after this many consecutive provider outages the LLM
+    # is skipped (rules only) for AI_LLM_CIRCUIT_RESET_SECONDS.
+    AI_LLM_CIRCUIT_FAILURE_THRESHOLD: int = Field(default=5, ge=1)
+    AI_LLM_CIRCUIT_RESET_SECONDS: float = Field(default=60.0, gt=0)
+    # Optional, for cost reporting only (currency per 1,000 tokens).
+    AI_LLM_COST_PER_1K_INPUT_TOKENS: float | None = Field(default=None, ge=0)
+    AI_LLM_COST_PER_1K_OUTPUT_TOKENS: float | None = Field(default=None, ge=0)
+
+    # Confidence policy. Scores are heuristic, not calibrated probabilities;
+    # the defaults come from the evaluation sweep (see evaluation/README.md).
+    # Intent: >= HIGH proceeds to validation, >= LOW asks for clarification,
+    # below LOW asks the retailer to rephrase (and escalates if it repeats).
+    AI_INTENT_HIGH_CONFIDENCE: float = Field(default=0.7, ge=0, le=1)
+    AI_INTENT_LOW_CONFIDENCE: float = Field(default=0.45, ge=0, le=1)
+    # Product matching: a product is selected at >= MATCH with a clear lead
+    # over the runner-up; candidates >= CANDIDATE are offered as options.
+    AI_PRODUCT_MATCH_THRESHOLD: float = Field(default=0.75, ge=0, le=1)
+    AI_PRODUCT_CANDIDATE_THRESHOLD: float = Field(default=0.55, ge=0, le=1)
+    AI_PRODUCT_CLEAR_LEAD: float = Field(default=0.08, ge=0, le=1)
+
+    # Escalation to a human (conversation status NEEDS_HUMAN).
+    # Consecutive clarification requests that made no progress.
+    AI_MAX_STALLED_CLARIFICATIONS: int = Field(default=3, ge=1)
+    # Consecutive messages the engine could not understand while degraded
+    # (provider failure, invalid output) or failed processing attempts.
+    AI_MAX_UNDERSTANDING_FAILURES: int = Field(default=3, ge=1)
+    # Security-flagged messages within one conversation.
+    AI_MAX_SECURITY_FLAGS: int = Field(default=2, ge=1)
+
+    @model_validator(mode="after")
+    def _ordered_thresholds(self) -> "Settings":
+        if self.AI_INTENT_LOW_CONFIDENCE > self.AI_INTENT_HIGH_CONFIDENCE:
+            raise ValueError("AI_INTENT_LOW_CONFIDENCE must not exceed AI_INTENT_HIGH_CONFIDENCE")
+        if self.AI_PRODUCT_CANDIDATE_THRESHOLD > self.AI_PRODUCT_MATCH_THRESHOLD:
+            raise ValueError("AI_PRODUCT_CANDIDATE_THRESHOLD must not exceed AI_PRODUCT_MATCH_THRESHOLD")
+        return self
 
     model_config = SettingsConfigDict(
         env_file=".env",
