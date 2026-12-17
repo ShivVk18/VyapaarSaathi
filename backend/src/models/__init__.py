@@ -36,6 +36,7 @@ from src.models.order_draft import (
     OrderDraft,
     OrderDraftRevision,
 )
+from src.models.outbound_delivery import DeliveryStatus, OutboundDelivery, ReplyKind
 from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineAction
 
 __all__ = [
@@ -84,4 +85,7 @@ __all__ = [
     "AIMessageAnalysis",
     "AnalysisStatus",
     "EngineAction",
+    "OutboundDelivery",
+    "DeliveryStatus",
+    "ReplyKind",
 ]

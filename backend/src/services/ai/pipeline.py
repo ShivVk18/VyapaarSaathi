@@ -16,8 +16,10 @@ returned as is (nothing is re-applied); one in progress is refused until
 its lease expires; a failed one is re-run. Phase 3 checks that the claim
 it holds is still current, so a re-claimed run cannot apply twice.
 
-The engine only builds drafts and suggests replies. It never confirms
-orders, reserves stock, posts ledger entries or sends messages. When it
+The engine only builds drafts and replies. It never confirms orders,
+reserves stock or posts ledger entries. With deliver_reply=True (messages
+that arrived through a webhook) its reply is queued for sending in the same
+transaction as the analysis (outbound_message_service). When it
 cannot or must not handle a conversation it escalates it to a person
 (NEEDS_HUMAN, see escalation) and stops acting on it.
 
@@ -40,14 +42,16 @@ from src.core.config import settings
 from src.core.database import atomic
 from src.core.request_context import AI_AGENT_ACTOR, current_correlation_id
 from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineAction
+from src.models.outbound_delivery import ReplyKind
 from src.models.base import utc_now
 from src.models.conversation import Conversation
 from src.models.message import Message, MessageDirection, MessageProcessingStatus
 from src.models.order_draft import DecisionOutcome, DraftChangeSource, OrderDraft
 from src.models.user import User
-from src.services import conversation_service, message_service, order_draft_service
+from src.services import conversation_service, message_service, order_draft_service, outbound_message_service
 from src.services.ai.analyzer import MessageAnalyzer, get_analyzer
 from src.services.ai.context_manager import ContextManager
+from src.services.ai.enquiry import answer_enquiry
 from src.services.ai.escalation import EscalationReason, history_escalation, recent_analyses
 from src.services.ai.guardrails import InputStatus, verify_reply
 from src.services.ai.policy import Band, intent_band
@@ -115,11 +119,14 @@ class _Outcome:
     escalation: EscalationReason | None = None
     # This message was not understood (input, confidence or degraded model).
     understanding_failure: bool = False
+    # Database amounts an enquiry reply may contain (reply guard).
+    amounts: set[Decimal] = field(default_factory=set)
 
 
 # --- phase 1 ------------------------------------------------------------------
 
-def _claim(session: Session, distributor_id: UUID, message_id: UUID, now: datetime) -> _Claim | AIMessageAnalysis:
+def _claim(session: Session, distributor_id: UUID, message_id: UUID, now: datetime,
+           transcript: str | None = None) -> _Claim | AIMessageAnalysis:
     with atomic(session):
         message = message_service.get_message(session, distributor_id, message_id, lock=True)
         if message.direction != MessageDirection.INBOUND:
@@ -156,6 +163,10 @@ def _claim(session: Session, distributor_id: UUID, message_id: UUID, now: dateti
 
         draft = order_draft_service.active_draft(session, distributor_id, message.conversation_id)
         session.flush()
+        if transcript is not None:
+            # A voice note's transcript is analysed as text; the stored audio message is unchanged.
+            return _Claim(analysis.id, analysis.attempts, message.conversation_id, transcript,
+                          order_draft_service.summary_lines(draft), "TEXT")
         return _Claim(analysis.id, analysis.attempts, message.conversation_id, message.content or "",
                       order_draft_service.summary_lines(draft), message.message_type.value)
 
@@ -246,8 +257,12 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
         extraction.confirmation is not None or bool(extraction.items) or bool(draft.clarifications))
     if not answering:
         if primary in ENQUIRY_INTENTS:
-            # Answering enquiries is not automated yet; staff reply.
-            return _Outcome(EngineAction.NO_ACTION, draft, notes=[f"{primary.value} left for staff"])
+            answer = answer_enquiry(session, conversation, u)
+            if answer is None:
+                return _Outcome(EngineAction.NO_ACTION, draft, notes=[f"{primary.value} left for staff"])
+            action = EngineAction.CLARIFICATION_REQUESTED if answer.clarification else EngineAction.ENQUIRY_ANSWERED
+            return _Outcome(action, draft, draft.decision if draft else None, answer.reply,
+                            notes=[f"{primary.value} answered from the database"], amounts=answer.amounts)
         if degraded and primary == Intent.UNKNOWN:
             # The model is unavailable and the rules cannot tell: a person reviews the stored message.
             return escalate(EscalationReason.LLM_UNAVAILABLE, f"model unavailable ({u.fallback_reason})")
@@ -346,8 +361,25 @@ def _allowed_amounts(session: Session, draft: OrderDraft | None) -> set[Decimal]
     return amounts
 
 
+def _reply_kind(outcome: _Outcome, intent: Intent) -> ReplyKind:
+    if outcome.escalation is not None or outcome.action == EngineAction.HUMAN_HANDOFF:
+        return ReplyKind.HANDOFF_NOTICE
+    if outcome.action == EngineAction.ENQUIRY_ANSWERED:
+        return {Intent.STOCK_ENQUIRY: ReplyKind.STOCK, Intent.PRICE_ENQUIRY: ReplyKind.PRICING,
+                Intent.PRODUCT_ENQUIRY: ReplyKind.PRICING}.get(intent, ReplyKind.TEXT)
+    if outcome.decision in (DecisionOutcome.OUT_OF_STOCK, DecisionOutcome.ALTERNATIVE_AVAILABLE):
+        return ReplyKind.STOCK
+    if outcome.action == EngineAction.CLARIFICATION_REQUESTED:
+        return ReplyKind.FALLBACK if outcome.understanding_failure else ReplyKind.CLARIFICATION
+    if outcome.action == EngineAction.DRAFT_UPDATED:
+        return ReplyKind.ORDER_SUMMARY
+    if outcome.action == EngineAction.RETAILER_CONFIRMED:
+        return ReplyKind.ORDER_CONFIRMATION
+    return ReplyKind.TEXT
+
+
 def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Claim,
-           u: MessageUnderstanding, user: User) -> ProcessResult:
+           u: MessageUnderstanding, user: User | None, deliver_reply: bool = False) -> ProcessResult:
     started = time.monotonic()
     with atomic(session):
         # Serialises processing per conversation (draft creation and edits).
@@ -390,7 +422,8 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
         if flags and set(flags) & _RULE_FLAGS and outcome.action in (
                 EngineAction.DRAFT_UPDATED, EngineAction.CLARIFICATION_REQUESTED):
             outcome.reply = _join(outcome.reply, REPLY_RULES_NOTE)
-        reply, reply_problems = verify_reply(outcome.reply, allowed_amounts=_allowed_amounts(session, outcome.draft))
+        reply, reply_problems = verify_reply(
+            outcome.reply, allowed_amounts=_allowed_amounts(session, outcome.draft) | outcome.amounts)
         if reply_problems:
             outcome.notes.append("reply replaced: " + ", ".join(reply_problems))
         outcome.reply = reply
@@ -424,6 +457,11 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
         analysis.prompt_version, analysis.model_version = u.prompt_version, usage.get("model_version")
         analysis.latency_ms, analysis.input_status = latency_ms, u.input_status
         analysis.escalation_reason = outcome.escalation.value if outcome.escalation else None
+        if deliver_reply and outcome.reply:
+            delivery = outbound_message_service.queue_reply(
+                session, conversation, text=outcome.reply, kind=_reply_kind(outcome, u.intent.intent),
+                idempotency_key=f"ai-reply:{message.id}")
+            trace["reply_delivery"] = {"delivery_id": str(delivery.id), "kind": delivery.kind.value} if delivery else None
         analysis.trace = trace
         analysis.status, analysis.completed_at = AnalysisStatus.COMPLETED, now
         session.add(analysis)
@@ -437,7 +475,7 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
             "intent": u.intent.intent, "confidence": u.intent.confidence, "action": outcome.action,
             "decision": outcome.decision, "draft_id": analysis.draft_id, "draft_version": analysis.draft_version,
             "source": u.source, "provider": u.provider, "model": u.model, "used_fallback": u.used_fallback,
-            "security_flags": flags, "requested_by_user_id": user.id, "prompt_version": u.prompt_version,
+            "security_flags": flags, "requested_by_user_id": user.id if user else None, "prompt_version": u.prompt_version,
             "escalation_reason": analysis.escalation_reason,
         }
         audit(session, AI_AGENT_ACTOR, distributor_id, "ai.message_processed", "ai_message_analysis", analysis.id,
@@ -470,11 +508,18 @@ def process_message(
     distributor_id: UUID,
     message_id: UUID,
     *,
-    user: User,
+    user: User | None,
     analyzer: MessageAnalyzer | None = None,
     now: datetime | None = None,
+    deliver_reply: bool = False,
+    transcript: str | None = None,
 ) -> ProcessResult:
-    claim = _claim(session, distributor_id, message_id, now or utc_now())
+    """
+    `user` is the staff member who asked (API), or None when the message is
+    processed automatically after a webhook. `deliver_reply` queues the reply
+    for the retailer; `transcript` replaces a voice note's empty text.
+    """
+    claim = _claim(session, distributor_id, message_id, now or utc_now(), transcript)
     if isinstance(claim, AIMessageAnalysis):
         draft = order_draft_service.get_draft(session, distributor_id, claim.draft_id) if claim.draft_id else None
         return ProcessResult(claim, draft, replayed=True)
@@ -489,7 +534,7 @@ def process_message(
 
     for attempt in (1, 2):
         try:
-            return _apply(session, distributor_id, message_id, claim, understanding, user)
+            return _apply(session, distributor_id, message_id, claim, understanding, user, deliver_reply)
         except IntegrityError as exc:
             # A concurrent run created the conversation's draft first: apply to it.
             if attempt == 1 and "uq_order_draft_active_per_conversation" in str(exc.orig):

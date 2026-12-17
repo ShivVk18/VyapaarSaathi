@@ -1,0 +1,55 @@
+"""
+Kipps.AI as a MessagingProvider.
+
+What the documentation supports (checked 2026-12-17):
+  - template sends:      yes, POST /integrations/external/whatsapp/send-template/
+  - free-form text:      no API. Kipps sends session text only as its own
+                         agent's reply or from a person in its Inbox.
+  - delivery receipts:   no API for individual messages.
+  - idempotency key:     none documented; the send response is untyped and
+                         has no documented message id.
+
+So send_text raises UnsupportedByProvider: AI replies are stored, marked
+UNSUPPORTED and visible to staff, instead of being sent through an
+undocumented call.
+"""
+
+from typing import Any
+from uuid import UUID
+
+from src.core.config import settings
+from src.integrations.kipps.client import KippsClient
+from src.integrations.kipps.schemas import ExternalWhatsAppSendTemplateRequest
+from src.integrations.messaging import SendResult, UnsupportedByProvider
+
+
+class KippsMessagingProvider:
+    name = "kipps"
+    supports_text = False
+    supports_delivery_status = False
+
+    def __init__(self, client: KippsClient | None = None, *, agent_uuid: str | None = None) -> None:
+        self._client = client
+        self._agent_uuid = agent_uuid if agent_uuid is not None else settings.KIPPS_WHATSAPP_AGENT_UUID
+
+    @property
+    def client(self) -> KippsClient:
+        if self._client is None:
+            self._client = KippsClient.from_settings()
+        return self._client
+
+    def send_text(self, *, to_phone: str, text: str, idempotency_key: str) -> SendResult:
+        raise UnsupportedByProvider(
+            "Kipps.AI documents no API for free-form WhatsApp messages (template sends only)")
+
+    def send_template(self, *, to_phone: str, template_name: str, parameters: Any,
+                      idempotency_key: str) -> SendResult:
+        request = ExternalWhatsAppSendTemplateRequest(
+            template_name=template_name,
+            to=to_phone,
+            agent_uuid=UUID(self._agent_uuid) if self._agent_uuid else None,
+            parameters=parameters,
+        )
+        self.client.send_template(request)
+        # The documented response is an untyped object: nothing is read from it.
+        return SendResult()

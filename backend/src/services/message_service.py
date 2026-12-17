@@ -18,7 +18,7 @@ from sqlmodel import Session, select
 
 from src.core.database import atomic
 from src.models.base import utc_now
-from src.models.conversation import Conversation, ConversationStatus
+from src.models.conversation import Conversation, ConversationChannel, ConversationStatus
 from src.models.message import (
     Message,
     MessageDirection,
@@ -145,6 +145,13 @@ def create_message(
                 sender_type=data.sender_type,
                 sender_user_id=sender_user_id,
             )
+            if (data.sender_type == MessageSenderType.STAFF
+                    and conversation.channel == ConversationChannel.WHATSAPP and message.content):
+                # A staff reply in a WhatsApp conversation goes to the retailer.
+                from src.models.outbound_delivery import ReplyKind
+                from src.services import outbound_message_service
+                outbound_message_service.queue_delivery(session, message, kind=ReplyKind.STAFF_REPLY,
+                                                        idempotency_key=f"staff:{message.id}")
     except IntegrityError as exc:
         if is_duplicate_external_id(exc):
             conversation = conversation_service.get_conversation(session, distributor_id, conversation_id)

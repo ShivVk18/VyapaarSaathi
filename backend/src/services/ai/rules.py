@@ -526,6 +526,32 @@ class TextEvidence:
     confirmation: Confirmation | None
 
 
+# Words of a stock/price/product question that are not part of a product name.
+_ENQUIRY_WORDS = frozenset({
+    "hai", "he", "h", "kya", "kitna", "kitne", "kitni", "ka", "ki", "ke", "mein", "me", "main", "mai", "ko",
+    "stock", "available", "uplabdh", "milega", "milegi", "milta", "milti", "milte", "rakhte", "ho", "rate",
+    "price", "daam", "bhav", "bhaav", "mrp", "kimat", "keemat", "batao", "bata", "bataiye", "what", "is", "the",
+    "do", "you", "have", "how", "much", "aapke", "apke", "aap", "tumhare", "tere", "paas", "pas", "abhi",
+    "maal", "khatam", "aaya", "kaun", "konsa", "kaunsa", "which", "brand", "product", "item", "per", "wala",
+    "wali", "wale", "a", "an", "of", "in", "for", "are", "any", "there", "?",
+})
+
+
+def enquiry_mentions(text: str) -> list[str]:
+    """
+    Product names in a stock/price question ("tata salt ka rate kya hai" ->
+    ["tata salt"]). Words split on "aur"/"and"/commas give several names.
+    """
+    forms = original_forms(text)
+    mentions: list[str] = []
+    for part in re.split(r",|\baur\b|\band\b|&", normalize(text)):
+        words = [w for w in part.split() if w and w not in _ENQUIRY_WORDS and w not in FILLER_WORDS
+                 and w not in _CONTROL_WORDS and not w.isdigit()]
+        if words:
+            mentions.append(" ".join(forms.get(w, w) for w in words[:6]))
+    return mentions[:3]
+
+
 def evidence(text: str) -> TextEvidence:
     cleaned, _ = _strip_noise(text)
     tokens = _classify(_tokens(cleaned))
@@ -696,6 +722,9 @@ def analyze(text: str, *, now: datetime | None = None) -> RuleAnalysis:
     entities: dict = {}
     if dispute:
         entities["dispute"] = True
+    if primary in (Intent.STOCK_ENQUIRY, Intent.PRICE_ENQUIRY, Intent.PRODUCT_ENQUIRY):
+        # Questions rarely carry quantities, so the item extractor misses names in them.
+        mentions = enquiry_mentions(text) or mentions
     if mentions:
         entities["product_mentions"] = mentions
     if confirmation:

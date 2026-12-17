@@ -92,6 +92,31 @@ class Settings(BaseSettings):
     # Security-flagged messages within one conversation.
     AI_MAX_SECURITY_FLAGS: int = Field(default=2, ge=1)
 
+    # --- WhatsApp messaging --------------------------------------------------
+    # Inbound messages that arrive through a webhook are analysed by the AI
+    # engine after the webhook is acknowledged, and its reply is queued.
+    INBOUND_AUTO_PROCESS: bool = True
+    # Per client address and webhook URL, per minute (in-process limiter).
+    WEBHOOK_RATE_LIMIT_PER_MINUTE: int = Field(default=600, ge=1)
+    # Default region for phone numbers written without a country code.
+    PHONE_DEFAULT_REGION: str = "IN"
+    # Outbound provider: "none" stores replies without sending them (staff
+    # see them as NOT_SENT); "kipps" uses the documented Kipps.AI API.
+    MESSAGING_PROVIDER: Literal["none", "kipps"] = "none"
+    # Kipps.AI developer API (https://docs.kipps.ai/developer-api):
+    # header "Authorization: Api-Key <key>".
+    KIPPS_API_BASE_URL: str = "https://backend.kipps.ai"
+    KIPPS_API_KEY: SecretStr | None = None
+    # Optional `agent_uuid` of the WhatsApp agent used for template sends.
+    KIPPS_WHATSAPP_AGENT_UUID: str | None = None
+    KIPPS_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
+
+    @model_validator(mode="after")
+    def _messaging_configured(self) -> "Settings":
+        if self.MESSAGING_PROVIDER == "kipps" and not self.KIPPS_API_KEY:
+            raise ValueError("MESSAGING_PROVIDER=kipps requires KIPPS_API_KEY")
+        return self
+
     @model_validator(mode="after")
     def _ordered_thresholds(self) -> "Settings":
         if self.AI_INTENT_LOW_CONFIDENCE > self.AI_INTENT_HIGH_CONFIDENCE:

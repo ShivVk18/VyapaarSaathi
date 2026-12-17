@@ -1,20 +1,32 @@
 """
-Kipps.AI inbound webhook adapter: intentionally not implemented.
+Kipps.AI inbound messages: intentionally not implemented.
 
-Kipps.AI's public docs (docs.kipps.ai, checked 2026-12-16) describe only the
-*inbound* "API / Webhook Trigger" (we POST to Kipps with
-`Authorization: Api-Key <key>`). They do not document a webhook that Kipps
-sends us when a WhatsApp message arrives. Missing before an adapter can be
-written:
+Checked 2026-12-16 (docs.kipps.ai) and again 2026-12-17 against the full
+OpenAPI document (https://backend.kipps.ai/api/schema/, 64 paths) and the
+WhatsApp agent pages. Kipps.AI documents no webhook that it sends to an
+external backend when a WhatsApp message arrives:
 
-  - the delivery URL configuration and event types
-  - the payload schema (event id, message id, sender phone, message type,
-    text/media fields, conversation id, timestamps)
-  - the signature header, algorithm and signed content (the marketing site
-    claims "secure webhook delivery with signatures"; no spec is published)
-  - retry policy, timeout, and whether event ids are stable across retries
+  - The only inbound webhooks in the spec go *to* Kipps
+    (POST /campaign/webhook/{campaign_uuid}/inbound/, a campaign trigger).
+  - The "webhook" in the WhatsApp pages is Meta -> Kipps.
+  - The spec contains no signature, HMAC or timestamp scheme.
+  - GET /integrations/whatsapp-conversation-by-number/ exists, but its
+    response is an untyped object, so a poller would rely on an
+    undocumented shape.
 
-Once known, implement src.webhooks.base.WebhookProvider here and register
-it in src.webhooks.registry.PROVIDERS. Until then, the provider-neutral
-"generic" provider (src/webhooks/providers/generic.py) can be fed by a relay.
+The documented way for Kipps to reach a backend is an "API Function"
+(docs.kipps.ai/whatsapp-agents/whatsapp-ai-agent/function-call/api-function):
+Kipps' own agent decides to call a REST URL, its LLM fills the payload
+attributes, the call must answer within about 5 seconds, and the agent writes
+the reply. It is not used here because (a) no documented field carries the
+sender's phone number from the WhatsApp session, so an LLM-filled
+attribute would be the only identity and a retailer could type another
+retailer's number; and (b) Kipps' LLM would rewrite our validated replies.
+
+Inbound messages therefore arrive through the provider-neutral signed
+"generic" webhook (src/webhooks/providers/generic.py), fed by a relay we
+control. When Kipps.AI documents its outbound webhook (delivery URL,
+event types, payload, signature header and algorithm, retry policy, event-id
+stability), implement src.webhooks.base.WebhookProvider here and register it
+in src.webhooks.registry.PROVIDERS. Nothing else changes.
 """

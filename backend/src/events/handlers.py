@@ -75,3 +75,34 @@ class ConversationHandoffHandler:
         p = event.payload
         return _log(event, f"Conversation {p.get('conversation_id')} handed to "
                            f"user {p.get('assigned_user_id')}")
+
+
+@default_registry.register
+class ConversationEscalatedHandler:
+    """
+    Staff notification for conversations the AI handed to a person. There is
+    no email/SMS integration yet; the event is logged here and listed on the
+    dashboard (conversations in NEEDS_HUMAN). Kipps.AI's own "Assign to Human
+    Agent" function is internal to its agent and has no documented API.
+    """
+
+    name = "conversation_escalated_logger"
+    event_types = ("conversation.escalated_to_human",)
+
+    def handle(self, session: Session, event: EventEnvelope) -> dict:
+        p = event.payload
+        return _log(event, f"Conversation {p.get('conversation_id')} needs a person: {p.get('reason')}")
+
+
+@default_registry.register
+class UnknownSenderHandler:
+    name = "webhook_unknown_sender_logger"
+    event_types = ("webhook.unknown_sender",)
+
+    def handle(self, session: Session, event: EventEnvelope) -> dict:
+        p = event.payload
+        return _log(event, f"Message from unregistered number ending {p.get('phone_last4')}")
+
+
+# Registers the WhatsApp delivery handler (message.outbound_queued).
+import src.services.outbound_message_service  # noqa: E402,F401

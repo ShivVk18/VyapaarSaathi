@@ -35,6 +35,8 @@ class EngineAction(str, Enum):
     DRAFT_CANCELLED = "DRAFT_CANCELLED"
     HUMAN_HANDOFF = "HUMAN_HANDOFF"
     NO_ACTION = "NO_ACTION"
+    # A stock, price or product question answered from the database.
+    ENQUIRY_ANSWERED = "ENQUIRY_ANSWERED"
 
 
 class AIMessageAnalysis(SQLModel, table=True):

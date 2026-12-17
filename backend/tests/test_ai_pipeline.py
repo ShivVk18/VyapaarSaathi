@@ -215,9 +215,42 @@ def test_human_intents_hand_off_without_touching_orders(client, headers, session
     assert len(events) == 1
 
 
-def test_enquiries_are_left_for_staff(client, headers, world):
-    body = say(client, headers, world.conversation["id"], "Maggi hai kya?")
-    assert body["action"] == "NO_ACTION" and body["suggested_reply"] is None and body["draft"] is None
+def test_enquiries_are_answered_from_the_database(client, headers, world):
+    cid = world.conversation["id"]
+    body = say(client, headers, cid, "tata salt ka rate kya hai?")
+    assert body["action"] == "ENQUIRY_ANSWERED" and body["draft"] is None
+    assert "Tata Salt 1kg: ₹28 per packet." in body["suggested_reply"]
+    body = say(client, headers, cid, "Parle-G family pack stock mein hai?")   # no inventory row
+    assert "Parle-G Family Pack: abhi stock mein nahi hai." in body["suggested_reply"]
+    body = say(client, headers, cid, "tata salt hai kya?")
+    assert "Tata Salt 1kg: stock mein hai." in body["suggested_reply"]
+    assert client.get("/api/v1/orders/", headers=headers).json() == []      # nothing reserved or ordered
+    assert stock_of(client, headers, world.products["TATA-SALT-1"]["id"]) == ("100.000", "0.000")
+
+
+def test_ambiguous_or_missing_product_in_enquiry_asks(client, headers, world):
+    cid = world.conversation["id"]
+    body = say(client, headers, cid, "Maggi hai kya?")
+    assert body["action"] == "CLARIFICATION_REQUESTED" and body["draft"] is None
+    assert "'Maggi' mein kaunsa" in body["suggested_reply"]
+    assert "Maggi Masala Noodles 70g" in body["suggested_reply"]
+    body = say(client, headers, cid, "rate kya hai?")
+    assert body["suggested_reply"].startswith("Kis product")
+
+
+def test_enquiry_uses_retailer_specific_price(client, headers, world):
+    p = world.products["TATA-SALT-1"]
+    r = client.post("/api/v1/retailer-pricing/", json={
+        "retailer_id": world.retailer["id"], "product_id": p["id"], "price": "26.50"}, headers=headers)
+    assert r.status_code == 201, r.text
+    body = say(client, headers, world.conversation["id"], "tata salt ka rate kya hai?")
+    assert "₹26.50 per packet" in body["suggested_reply"]
+
+
+def test_order_status_is_answered_from_orders(client, headers, world):
+    body = say(client, headers, world.conversation["id"], "mera order kab aayega?")
+    assert body["action"] == "ENQUIRY_ANSWERED"
+    assert body["suggested_reply"] == "Aapka koi order hamare record mein nahi mila."
 
 
 def test_ai_does_not_act_in_handoff(client, headers, session, world):

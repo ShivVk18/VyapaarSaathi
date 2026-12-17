@@ -10,6 +10,7 @@ from sqlmodel import Session
 from src.core.database import get_session, get_session_factory
 from src.webhooks import service
 from src.webhooks.base import WebhookError
+from src.webhooks.rate_limit import enforce_webhook_rate_limit
 from src.webhooks.registry import get_provider
 
 
@@ -24,11 +25,13 @@ MAX_BODY_BYTES = 256 * 1024
 @router.post(
     "/{provider}/{distributor_id}",
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(enforce_webhook_rate_limit)],
     responses={
         200: {"description": "Duplicate delivery; already accepted"},
         401: {"description": "Signature missing or invalid"},
         404: {"description": "Unknown provider or distributor"},
         413: {"description": "Body too large"},
+        429: {"description": "Rate limit exceeded"},
         422: {"description": "Payload is not a valid event"},
         503: {"description": "Provider secret not configured"},
     },

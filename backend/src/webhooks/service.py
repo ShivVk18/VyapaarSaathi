@@ -9,6 +9,17 @@ Webhook inbox: accept fast, process later, never twice.
                       conversation, append the message.
     process_pending() worker sweep: retries PENDING and FAILED events.
 
+After a message is stored, the background task hands it to the AI engine
+(services.inbound_service, when INBOUND_AUTO_PROCESS is on), which queues
+the reply for delivery through the outbox.
+
+Retailer identity: the distributor comes from the authenticated webhook URL
+(one per distributor's WhatsApp number), never from the payload; the sender
+number is normalised (libphonenumber, E.164) and must belong to exactly one
+active retailer of that distributor. Unknown numbers are not turned into
+retailers: the event stays FAILED (retried, so it is applied once staff add
+the retailer) and staff are told once ("webhook.unknown_sender").
+
 Idempotency:
   1. A repeated delivery of the same event hits the inbox unique key and
      is acknowledged without new work. If the stored event has not
@@ -31,14 +42,18 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from src.core.config import settings
 from src.core.database import atomic
+from src.integrations.phone import InvalidPhoneNumber, mask_phone, normalize_phone, stored_forms
 from src.models.base import utc_now
 from src.models.conversation import ConversationChannel
 from src.models.distributor import Distributor
 from src.models.message import Message, MessageDirection, MessageSenderType
 from src.models.retailer import Retailer
 from src.models.webhook_event import WebhookEvent, WebhookEventStatus
-from src.services import conversation_service, message_service
+from src.services import conversation_service, inbound_service, message_service
+from src.services.ai.tracing import log_event
+from src.services.event_service import record_domain_event
 from src.services.exceptions import InvalidInputError, NotFoundError, ServiceError
 from src.webhooks.base import MESSAGE_RECEIVED, NormalizedInboundMessage, ParsedEvent
 
@@ -113,25 +128,15 @@ def ingest(
 
 # --- processing (after the response) ----------------------------------------
 
-def _phone_candidates(phone: str) -> set[str]:
-    """
-    Retailer phones are stored as entered, with or without +91. Match the
-    common Indian spellings of the same number.
-    """
-    digits = phone.lstrip("+")
-    candidates = {phone, digits, f"+{digits}"}
-    if len(digits) == 12 and digits.startswith("91"):
-        candidates.add(digits[2:])
-    if len(digits) == 10:
-        candidates |= {f"91{digits}", f"+91{digits}"}
-    return candidates
-
-
 def _resolve_retailer(session: Session, distributor_id: UUID, phone: str) -> Retailer:
+    try:
+        e164 = normalize_phone(phone)
+    except InvalidPhoneNumber:
+        raise InvalidInputError("INVALID_SENDER_PHONE", "Sender phone number is not valid") from None
     matches = session.exec(
         select(Retailer).where(
             Retailer.distributor_id == distributor_id,
-            Retailer.phone.in_(_phone_candidates(phone)),
+            Retailer.phone.in_(stored_forms(e164)),
         )
     ).all()
     active = [r for r in matches if r.is_active]
@@ -179,6 +184,7 @@ def process_event(session: Session, event_id: UUID) -> WebhookEventStatus | None
     Process one event. Returns its new status, or None if it was not
     eligible (already done, out of attempts, or being processed elsewhere).
     """
+    started = utc_now()
     with atomic(session):
         event = session.exec(
             select(WebhookEvent)
@@ -208,6 +214,10 @@ def process_event(session: Session, event_id: UUID) -> WebhookEventStatus | None
             event.message_id = _existing_message_id(session, event)
         except ServiceError as exc:
             event.status, event.last_error = W.FAILED, f"{exc.code}: {exc.message}"[:500]
+            if exc.code == "UNKNOWN_RETAILER" and event.attempts == 1:
+                phone = (event.normalized or {}).get("from_phone") or ""
+                record_domain_event(session, event.distributor_id, "webhook.unknown_sender", "webhook_event",
+                                    event.id, {"webhook_event_id": event.id, "phone_last4": mask_phone(phone)[-4:]})
         except Exception as exc:  # noqa: BLE001 - recorded, then retried by the worker
             logger.exception("Webhook event %s failed", event_id)
             event.status, event.last_error = W.FAILED, f"INTERNAL_ERROR: {type(exc).__name__}"
@@ -216,6 +226,14 @@ def process_event(session: Session, event_id: UUID) -> WebhookEventStatus | None
         event.updated_at = event.processed_at
         session.add(event)
         status = event.status
+        log_fields = dict(
+            distributor_id=event.distributor_id, webhook_event_id=event.id, provider=event.provider,
+            external_message_id=(event.normalized or {}).get("external_message_id"), message_id=event.message_id,
+            processing_stage="ingest", processing_status=status.value, attempt=event.attempts,
+            provider_error_code=(event.last_error or "").split(":")[0] or None,
+            duration_ms=int((utc_now() - started).total_seconds() * 1000),
+        )
+    log_event("webhook_event_processed", **log_fields)
     return status
 
 
@@ -223,10 +241,20 @@ def process_event_in_background(
     session_factory: Callable[[], AbstractContextManager[Session]],
     event_id: UUID,
 ) -> None:
-    """Background-task entry point. Failures stay on the row for the worker."""
+    """
+    Background-task entry point: store the message, then let the AI engine
+    process it. Failures stay on the rows for the worker.
+    """
     try:
         with session_factory() as session:
-            process_event(session, event_id)
+            status = process_event(session, event_id)
+            if status == W.PROCESSED and settings.INBOUND_AUTO_PROCESS:
+                row = session.exec(
+                    select(WebhookEvent.distributor_id, WebhookEvent.message_id).where(WebhookEvent.id == event_id)
+                ).one()
+                session.rollback()
+                if row.message_id is not None:
+                    inbound_service.process_inbound_safely(session, row.distributor_id, row.message_id)
     except Exception:  # noqa: BLE001
         logger.exception("Background processing of webhook event %s crashed", event_id)
 

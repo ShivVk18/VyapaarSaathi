@@ -21,6 +21,9 @@ CONV = "/api/v1/conversations/"
 @pytest.fixture(autouse=True)
 def webhook_secret(monkeypatch):
     monkeypatch.setattr(settings, "GENERIC_WEBHOOK_SECRET", SECRET)
+    # These tests cover ingestion only; the AI step after it is tested in
+    # tests/test_whatsapp_integration.py.
+    monkeypatch.setattr(settings, "INBOUND_AUTO_PROCESS", False)
 
 
 @pytest.fixture()
