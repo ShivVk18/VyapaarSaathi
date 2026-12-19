@@ -36,6 +36,9 @@ os.environ["MESSAGING_PROVIDER"] = "none"
 os.environ["CRM_PROVIDER"] = "none"
 os.environ["KIPPS_API_KEY"] = ""
 os.environ["KIPPS_POLL_DISTRIBUTOR_ID"] = ""
+os.environ["KIPPS_WHATSAPP_AGENT_UUID"] = ""
+os.environ["KIPPS_QUOTATION_TEMPLATE"] = ""
+os.environ["KIPPS_FOLLOWUP_TEMPLATE"] = ""
 
 
 def _prepare_test_database() -> None:
