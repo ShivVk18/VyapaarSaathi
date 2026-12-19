@@ -10,6 +10,13 @@ Operations used (OpenAPI: https://backend.kipps.ai/api/schema/):
     GET  /integrations/external/whatsapp/templates/?agent_uuid=
     GET  /integrations/external/whatsapp/template-fields/?template_id=&agent_uuid=
     POST /integrations/external/whatsapp/send-template/
+    GET  /integrations/whatsapp-conversation-by-number/?agent=    incoming messages (kipps_poller)
+    GET  /api/v1/contacts/contacts/?search=              find a contact by phone
+    GET  /api/v1/contacts/contacts/{id}/
+    POST /api/v1/contacts/contacts/                      create
+    PATCH /api/v1/contacts/contacts/{id}/                partial update
+    GET, POST /api/v1/contacts/custom-fields/            set-up only (src.cli kipps-setup)
+    GET, POST /api/v1/contacts/tags/                     set-up only
 
 The key is never logged or put into an error message. Errors never carry
 the response body (it may echo recipient data); only the HTTP status.
@@ -22,16 +29,29 @@ from pydantic import TypeAdapter, ValidationError
 
 from src.core.config import settings
 from src.integrations.kipps.schemas import (
+    Contact,
+    ContactWriteRequest,
+    ConversationPage,
+    CustomField,
     ExternalWhatsAppAgent,
     ExternalWhatsAppSendTemplateRequest,
     ExternalWhatsAppTemplate,
     ExternalWhatsAppTemplateField,
+    PaginatedContacts,
+    Tag,
 )
 from src.integrations.messaging import ProviderError
 
 _AGENTS = TypeAdapter(list[ExternalWhatsAppAgent])
 _TEMPLATES = TypeAdapter(list[ExternalWhatsAppTemplate])
 _FIELDS = TypeAdapter(list[ExternalWhatsAppTemplateField])
+_CONVERSATIONS = TypeAdapter(ConversationPage)
+_CONTACT = TypeAdapter(Contact)
+_CONTACTS = TypeAdapter(PaginatedContacts)
+_TAGS = TypeAdapter(list[Tag])
+_CUSTOM_FIELDS = TypeAdapter(list[CustomField])
+
+CONTACTS = "/api/v1/contacts/contacts/"
 
 
 def classify_status(status_code: int) -> ProviderError:
@@ -118,3 +138,36 @@ class KippsClient:
         if not isinstance(data, dict):
             raise ProviderError("KIPPS_BAD_RESPONSE", "Kipps.AI response is not an object", retryable=False)
         return data
+
+    def list_conversations(self, agent_uuid: str, *, page: int = 1, page_size: int = 100) -> ConversationPage:
+        params = {"agent": agent_uuid, "page": page, "page_size": page_size}
+        return self._parse(_CONVERSATIONS, self._request(
+            "GET", "/integrations/whatsapp-conversation-by-number/", params=params))
+
+    # --- CMS ---------------------------------------------------------------------
+
+    def search_contacts(self, search: str) -> list[Contact]:
+        data = self._request("GET", CONTACTS, params={"search": search, "page": 1, "page_size": 50})
+        return self._parse(_CONTACTS, data).results
+
+    def get_contact(self, contact_id: str) -> Contact:
+        return self._parse(_CONTACT, self._request("GET", f"{CONTACTS}{contact_id}/"))
+
+    def create_contact(self, request: ContactWriteRequest) -> None:
+        """The documented 201 body (ContactCreateUpdate) has no id: look the contact up afterwards."""
+        self._request("POST", CONTACTS, json=request.model_dump(mode="json", exclude_none=True))
+
+    def update_contact(self, contact_id: str, request: ContactWriteRequest) -> None:
+        self._request("PATCH", f"{CONTACTS}{contact_id}/", json=request.model_dump(mode="json", exclude_none=True))
+
+    def list_custom_fields(self) -> list[CustomField]:
+        return self._parse(_CUSTOM_FIELDS, self._request("GET", "/api/v1/contacts/custom-fields/"))
+
+    def create_custom_field(self, name: str, field_type: str = "text") -> None:
+        self._request("POST", "/api/v1/contacts/custom-fields/", json={"name": name, "type": field_type})
+
+    def list_tags(self) -> list[Tag]:
+        return self._parse(_TAGS, self._request("GET", "/api/v1/contacts/tags/"))
+
+    def create_tag(self, name: str) -> None:
+        self._request("POST", "/api/v1/contacts/tags/", json={"name": name})

@@ -27,6 +27,8 @@ pricing:read                    x      x    GET retailer pricing, effective pric
 pricing:write                   x           create / edit / delete retailer pricing
 orders:read                     x      x    GET orders and items
 orders:write                    x      x    create, edit, confirm, cancel, status
+quotations:read                 x      x    GET quotations, follow-ups, sales inquiries
+quotations:write                x      x    create, edit, send, accept, reject, convert quotations
 approvals:read                  x      x    GET approvals
 approvals:request               x      x    request approval for an order
 approvals:decide                x           approve / reject
@@ -67,6 +69,8 @@ class Permission(str, Enum):
     PRICING_WRITE = "pricing:write"
     ORDERS_READ = "orders:read"
     ORDERS_WRITE = "orders:write"
+    QUOTATIONS_READ = "quotations:read"
+    QUOTATIONS_WRITE = "quotations:write"
     APPROVALS_READ = "approvals:read"
     APPROVALS_REQUEST = "approvals:request"
     APPROVALS_DECIDE = "approvals:decide"
@@ -93,6 +97,7 @@ _STAFF = frozenset({
     P.INVENTORY_READ,
     P.PRICING_READ,
     P.ORDERS_READ, P.ORDERS_WRITE,
+    P.QUOTATIONS_READ, P.QUOTATIONS_WRITE,
     P.APPROVALS_READ, P.APPROVALS_REQUEST,
     P.EVENTS_READ,
     P.CONVERSATIONS_READ, P.CONVERSATIONS_PARTICIPATE,

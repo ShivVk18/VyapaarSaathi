@@ -68,6 +68,26 @@ class NoMessagingProvider:
         raise UnsupportedByProvider("no messaging provider is configured")
 
 
+class ConsoleMessagingProvider:
+    """
+    Local simulator (MESSAGING_PROVIDER=console) for demos and development:
+    "sends" successfully without any network call. Deliveries record the
+    provider name "console", so simulated messages are never mistaken for
+    real ones; the text is in the conversation.
+    """
+
+    name = "console"
+    supports_text = True
+    supports_delivery_status = False
+
+    def send_text(self, *, to_phone: str, text: str, idempotency_key: str) -> SendResult:
+        return SendResult(external_message_id=f"console-{idempotency_key}", provider_status="simulated")
+
+    def send_template(self, *, to_phone: str, template_name: str, parameters: Any,
+                      idempotency_key: str) -> SendResult:
+        return SendResult(external_message_id=f"console-{idempotency_key}", provider_status="simulated")
+
+
 # --- voice notes ------------------------------------------------------------------
 
 class TranscriptionUnavailable(Exception):

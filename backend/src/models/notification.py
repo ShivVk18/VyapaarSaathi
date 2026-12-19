@@ -17,6 +17,9 @@ class NotificationType(str, Enum):
     CREDIT_LIMIT_EXCEEDED = "CREDIT_LIMIT_EXCEEDED"
     PAYMENT_REMINDER = "PAYMENT_REMINDER"
     STAFF_HANDOFF_REQUIRED = "STAFF_HANDOFF_REQUIRED"
+    QUOTATION_FOLLOWUP = "QUOTATION_FOLLOWUP"                # retailer
+    QUOTATION_ACCEPTED = "QUOTATION_ACCEPTED"                # staff: the order waits for confirmation
+    QUOTATION_NEEDS_ATTENTION = "QUOTATION_NEEDS_ATTENTION"  # staff: not delivered, or not convertible
 
 
 class NotificationAudience(str, Enum):
@@ -108,6 +111,10 @@ class NotificationSettings(SQLModel, table=True):
         CheckConstraint("payment_reminder_days_before >= 0", name="ck_notification_settings_days_before"),
         CheckConstraint("overdue_reminder_interval_days > 0", name="ck_notification_settings_overdue_interval"),
         CheckConstraint("overdue_reminder_max >= 0", name="ck_notification_settings_overdue_max"),
+        CheckConstraint("quotation_followup_delay_minutes IS NULL OR quotation_followup_delay_minutes > 0",
+                        name="ck_notification_settings_quotation_followup"),
+        CheckConstraint("quotation_validity_hours IS NULL OR quotation_validity_hours > 0",
+                        name="ck_notification_settings_quotation_validity"),
     )
 
     distributor_id: UUID = Field(
@@ -130,6 +137,12 @@ class NotificationSettings(SQLModel, table=True):
     payment_reminder_days_before: int = Field(default=1)
     overdue_reminder_interval_days: int = Field(default=3)
     overdue_reminder_max: int = Field(default=3)
+
+    # Quotations. The delay and validity default to the QUOTATION_* environment
+    # settings when None; quotation_followup_enabled=False turns follow-ups off.
+    quotation_followup_enabled: bool = Field(default=True, sa_column_kwargs={"server_default": "true"})
+    quotation_followup_delay_minutes: int | None = Field(default=None)
+    quotation_validity_hours: int | None = Field(default=None)
 
     created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True), nullable=False)
     updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True), nullable=False)

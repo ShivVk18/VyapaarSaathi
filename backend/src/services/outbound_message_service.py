@@ -50,6 +50,9 @@ from src.services.event_service import record_domain_event
 
 D = DeliveryStatus
 QUEUED_EVENT = "message.outbound_queued"
+# Final outcome of a delivery whose result changes a business record.
+FINISHED_EVENT = "message.delivery_finished"
+TRACKED_KINDS = frozenset({ReplyKind.QUOTATION, ReplyKind.QUOTATION_FOLLOWUP})
 TERMINAL = frozenset({D.SENT, D.FAILED, D.UNSUPPORTED, D.NOT_SENT, D.SKIPPED})
 
 
@@ -66,7 +69,9 @@ def find_by_key(session: Session, distributor_id: UUID, idempotency_key: str) ->
     ).first()
 
 
-def queue_delivery(session: Session, message: Message, *, kind: ReplyKind, idempotency_key: str) -> OutboundDelivery:
+def queue_delivery(session: Session, message: Message, *, kind: ReplyKind, idempotency_key: str,
+                   template_name: str | None = None,
+                   template_parameters: list[str] | None = None) -> OutboundDelivery:
     """Queue an already stored OUTBOUND message for sending (caller's transaction)."""
     if message.direction != MessageDirection.OUTBOUND:
         raise ValueError("only outbound messages are delivered")
@@ -76,6 +81,7 @@ def queue_delivery(session: Session, message: Message, *, kind: ReplyKind, idemp
     delivery = OutboundDelivery(
         distributor_id=message.distributor_id, conversation_id=message.conversation_id, message_id=message.id,
         idempotency_key=idempotency_key, kind=kind, provider=get_messaging_provider().name,
+        template_name=template_name, template_parameters=template_parameters if template_name else None,
     )
     session.add(delivery)
     session.flush()
@@ -94,11 +100,14 @@ def queue_reply(
     kind: ReplyKind,
     idempotency_key: str,
     sender_type: MessageSenderType = MessageSenderType.AI_AGENT,
+    template_name: str | None = None,
+    template_parameters: list[str] | None = None,
 ) -> OutboundDelivery | None:
     """
     Store and queue a reply in a conversation the caller has locked. Returns
     the existing delivery for a repeated key. Only WhatsApp conversations
-    are delivered; others return None.
+    are delivered; others return None. An approved template with the same
+    content is used when the provider cannot send free text.
     """
     if conversation.channel != ConversationChannel.WHATSAPP or not text:
         return None
@@ -109,7 +118,8 @@ def queue_reply(
         session, conversation, MessageContent(content=text[:4096]),
         direction=MessageDirection.OUTBOUND, sender_type=sender_type,
     )
-    return queue_delivery(session, message, kind=kind, idempotency_key=idempotency_key)
+    return queue_delivery(session, message, kind=kind, idempotency_key=idempotency_key,
+                          template_name=template_name, template_parameters=template_parameters)
 
 
 # --- delivery (outbox worker) ----------------------------------------------------------
@@ -127,6 +137,11 @@ def _finish(session: Session, delivery: OutboundDelivery, status: DeliveryStatus
           delivery.message_id, new_values={"delivery_id": delivery.id, "provider": delivery.provider,
                                            "kind": delivery.kind, "attempts": delivery.attempts,
                                            "error_code": (error or "").split(":")[0] or None})
+    if delivery.kind in TRACKED_KINDS:
+        record_domain_event(session, delivery.distributor_id, FINISHED_EVENT, "outbound_delivery", delivery.id, {
+            "delivery_id": delivery.id, "kind": delivery.kind, "status": status,
+            "error_code": (error or "").split(":")[0] or None,
+        })
 
 
 def deliver(session: Session, delivery_id: UUID, *, provider: MessagingProvider | None = None,
@@ -169,7 +184,13 @@ def deliver(session: Session, delivery_id: UUID, *, provider: MessagingProvider 
         return done(D.FAILED, error="INVALID_RECIPIENT: retailer phone is not a valid number")
 
     try:
-        result = provider.send_text(to_phone=to_phone, text=message.content or "", idempotency_key=str(delivery.id))
+        if delivery.template_name and not provider.supports_text and provider.name != "none":
+            result = provider.send_template(
+                to_phone=to_phone, template_name=delivery.template_name,
+                parameters=delivery.template_parameters or [], idempotency_key=str(delivery.id))
+        else:
+            result = provider.send_text(to_phone=to_phone, text=message.content or "",
+                                        idempotency_key=str(delivery.id))
     except UnsupportedByProvider as exc:
         return done(D.NOT_SENT if provider.name == "none" else D.UNSUPPORTED, error=f"UNSUPPORTED: {exc}")
     except ProviderError as exc:

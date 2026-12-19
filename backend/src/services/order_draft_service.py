@@ -20,7 +20,7 @@ from uuid import UUID
 from sqlmodel import Session, select
 
 from src.core.database import atomic
-from src.core.request_context import Actor
+from src.core.request_context import SYSTEM_ACTOR, Actor
 from src.models.base import utc_now
 from src.models.conversation import Conversation
 from src.models.order import Order, OrderStatus
@@ -31,8 +31,9 @@ from src.models.order_draft import (
     OrderDraft,
     OrderDraftRevision,
 )
+from src.models.quotation import InquiryStatus, QuotationStatus
 from src.models.user import User
-from src.services import approval_service, order_service
+from src.services import approval_service, order_service, quotation_service, sales_inquiry_service
 from src.services.ai.context_manager import AnswerError, ContextManager, DraftLine
 from src.services.ai.decision_engine import Decision, OrderDecisionService, check_decision, handoff_decision
 from src.services.ai.tracing import log_event
@@ -173,6 +174,11 @@ def store(
         draft.version += 1
         draft.retailer_confirmed_version = None
         draft.retailer_confirmed_message_id = None
+        if draft.quote_requested:
+            # The quotation described the previous version.
+            quotation_service.close_for_draft_in_tx(
+                session, draft, status=QuotationStatus.EXPIRED, reason=quotation_service.SUPERSEDED,
+                actor=SYSTEM_ACTOR)
     draft.updated_at = utc_now()
     session.add(draft)
     session.flush()
@@ -317,7 +323,13 @@ def clarify_draft(
 
 
 def _cancel(session: Session, draft: OrderDraft, *, source: DraftChangeSource, actor: Actor,
-            reason: str, message_id: UUID | None = None) -> None:
+            reason: str, message_id: UUID | None = None, superseded: bool = False) -> None:
+    """`superseded`: replaced by a new request, as opposed to declined."""
+    if draft.quote_requested:
+        quotation_service.close_for_draft_in_tx(
+            session, draft, status=QuotationStatus.EXPIRED if superseded else QuotationStatus.REJECTED,
+            reason=quotation_service.SUPERSEDED if superseded else reason, actor=actor)
+    sales_inquiry_service.set_status_for_draft(session, draft.id, InquiryStatus.CLOSED)
     draft.status = DraftStatus.CANCELLED
     draft.version += 1
     draft.clarifications = []
@@ -347,6 +359,7 @@ def _finish(session: Session, distributor_id: UUID, draft_id: UUID, order: Order
         draft.status, draft.order_id = placed, order.id
         if placed == DraftStatus.PENDING_APPROVAL:
             draft.decision = DecisionOutcome.PENDING_APPROVAL
+        sales_inquiry_service.set_status_for_draft(session, draft.id, InquiryStatus.CONVERTED)
         draft.version += 1
         draft.updated_at = utc_now()
         session.add(draft)
@@ -366,6 +379,41 @@ def _finish(session: Session, distributor_id: UUID, draft_id: UUID, order: Order
     return draft
 
 
+def _confirm_or_request_approval(session: Session, distributor_id: UUID, order: Order, user: User, *,
+                                 needs_approval: bool, source: str) -> None:
+    """Confirm a RECEIVED order, or route it to approval when it exceeds the credit limit."""
+    if not needs_approval:
+        try:
+            order_service.confirm_order(session, distributor_id, order.id, actor=Actor.user(user))
+            return
+        except ConflictError as exc:
+            if exc.code != "CREDIT_LIMIT_EXCEEDED":
+                raise
+            # The balance moved since validation: route to approval instead.
+    approval_service.request_approval(session, distributor_id, order_id=order.id, user=user,
+                                      reason=f"Credit limit exceeded ({source})",
+                                      reason_code="CREDIT_LIMIT_EXCEEDED")
+
+
+def _confirm_quoted(session: Session, distributor_id: UUID, draft_id: UUID, order: Order,
+                    user: User) -> tuple[OrderDraft, Order, bool]:
+    """
+    Second step for a draft whose quotation became an order: staff confirm the
+    order. If that fails (stock was sold meanwhile) the order stays RECEIVED.
+    """
+    _confirm_or_request_approval(session, distributor_id, order, user, needs_approval=False,
+                                 source=f"quotation, order draft {draft_id}")
+    session.refresh(order)
+    with atomic(session):
+        draft = get_draft(session, distributor_id, draft_id, lock=True)
+        if order.status == OrderStatus.PENDING_APPROVAL:
+            draft.status, draft.decision = DraftStatus.PENDING_APPROVAL, DecisionOutcome.PENDING_APPROVAL
+            draft.updated_at = utc_now()
+            session.add(draft)
+    session.refresh(draft)
+    return draft, order, False
+
+
 def confirm_draft(
     session: Session,
     distributor_id: UUID,
@@ -378,12 +426,33 @@ def confirm_draft(
     """
     Place the order for a draft. Returns (draft, order, replayed). A user
     performs this; the engine never confirms on its own.
+
+    A draft with a live quotation is ordered through that quotation, at the
+    quoted prices.
     """
     with atomic(session):
         draft = get_draft(session, distributor_id, draft_id, lock=True)
+        quoted_order = None
         if draft.status in PLACED:
             order = session.get(Order, draft.order_id)
-            return draft, order, True
+            if not (draft.quote_requested and order.status == OrderStatus.RECEIVED):
+                return draft, order, True
+            quoted_order = order
+        else:
+            _ensure_editable(draft, expected_version)
+        quotation = (quotation_service.live_for_draft(session, draft)
+                     if draft.quote_requested and quoted_order is None else None)
+        quotation_id = quotation.id if quotation else None
+    if quoted_order is not None:
+        return _confirm_quoted(session, distributor_id, draft_id, quoted_order, user)
+    if quotation_id is not None:
+        conversion = quotation_service.convert_quotation(
+            session, distributor_id, quotation_id, actor=Actor.user(user),
+            retailer_confirmed_out_of_band=retailer_confirmed_out_of_band)
+        return _confirm_quoted(session, distributor_id, draft_id, conversion.order, user)
+
+    with atomic(session):
+        draft = get_draft(session, distributor_id, draft_id, lock=True)
         _ensure_editable(draft, expected_version)
         if draft.retailer_confirmed_version != draft.version and not retailer_confirmed_out_of_band:
             raise ConflictError(
@@ -418,20 +487,8 @@ def confirm_draft(
     )
     try:
         if order.status == OrderStatus.RECEIVED:
-            if needs_approval:
-                approval_service.request_approval(session, distributor_id, order_id=order.id, user=user,
-                                                  reason=f"Credit limit exceeded (AI order draft {draft_id})",
-                                                  reason_code="CREDIT_LIMIT_EXCEEDED")
-            else:
-                try:
-                    order_service.confirm_order(session, distributor_id, order.id, actor=Actor.user(user))
-                except ConflictError as exc:
-                    if exc.code != "CREDIT_LIMIT_EXCEEDED":
-                        raise
-                    # The balance moved since validation: route to approval instead.
-                    approval_service.request_approval(session, distributor_id, order_id=order.id, user=user,
-                                                      reason=f"Credit limit exceeded (AI order draft {draft_id})",
-                                                  reason_code="CREDIT_LIMIT_EXCEEDED")
+            _confirm_or_request_approval(session, distributor_id, order, user, needs_approval=needs_approval,
+                                         source=f"AI order draft {draft_id}")
         elif order.status in (OrderStatus.CANCELLED, OrderStatus.REJECTED):
             raise ConflictError("ORDER_CLOSED", f"The order for this draft is {order.status.value}",
                                 order_id=str(order.id))

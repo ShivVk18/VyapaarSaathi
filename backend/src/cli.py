@@ -8,6 +8,12 @@ Operator CLI for onboarding (there is no public registration endpoint).
     .venv/bin/python -m src.cli create-user --distributor-id <uuid> \\
         --name "Asha" --email asha@example.com --role STAFF
 
+    .venv/bin/python -m src.cli kipps-setup            # show what the Kipps.AI workspace lacks
+    .venv/bin/python -m src.cli kipps-setup --apply    # create the missing custom fields and tags
+
+    .venv/bin/python -m src.cli simulate-inbound --distributor-id <uuid> \\
+        --from +919811111111 --text "10 peti Coke ka rate batao"
+
 Passwords are read from a hidden prompt, or from the VYAPAAR_NEW_USER_PASSWORD
 environment variable for automation. Never from command-line arguments,
 which end up in shell history and process listings.
@@ -16,9 +22,14 @@ which end up in shell history and process listings.
 import argparse
 import getpass
 import os
+import json
 import sys
-from uuid import UUID
+import time
+from uuid import UUID, uuid4
 
+import httpx
+
+from src.core.config import settings
 from src.core.database import session_scope
 from src.models.user import UserRole
 from src.services import onboarding_service
@@ -35,6 +46,60 @@ def _password() -> str:
     if first != getpass.getpass("Repeat password: "):
         sys.exit("Passwords do not match")
     return first
+
+
+def _kipps_setup(apply: bool) -> None:
+    """
+    Compare the workspace with what the sales workflow needs. Only --apply
+    writes, and it only creates custom fields and tags: it never touches
+    contacts and sends nothing.
+    """
+    from src.integrations.kipps.client import KippsClient
+    from src.integrations.kipps.cms_service import CUSTOM_FIELDS
+    from src.integrations.messaging import ProviderError
+    from src.services.quotation_jobs import MANAGED_TAGS
+
+    client = KippsClient.from_settings()
+    try:
+        fields = {f.name for f in client.list_custom_fields()}
+        tags = {t.name for t in client.list_tags()}
+        for name in CUSTOM_FIELDS:
+            if name not in fields and apply:
+                client.create_custom_field(name)
+            print(f"custom field {name}: {'ok' if name in fields else 'created' if apply else 'MISSING'}")
+        for name in sorted(MANAGED_TAGS):
+            if name not in tags and apply:
+                client.create_tag(name)
+            print(f"tag {name}: {'ok' if name in tags else 'created' if apply else 'MISSING'}")
+    except ProviderError as exc:
+        sys.exit(f"{exc.code}: {exc.message}")
+    agent = settings.KIPPS_WHATSAPP_AGENT_UUID
+    for label, name in (("KIPPS_QUOTATION_TEMPLATE", settings.KIPPS_QUOTATION_TEMPLATE),
+                        ("KIPPS_FOLLOWUP_TEMPLATE", settings.KIPPS_FOLLOWUP_TEMPLATE)):
+        if not name:
+            print(f"{label}: NOT SET")
+            continue
+        try:
+            count = len(client.template_fields(name, agent))
+            print(f"{label}={name}: {count} variables" + ("" if count == 5 else " (EXPECTED 5)"))
+        except ProviderError as exc:
+            print(f"{label}={name}: {exc.code}: {exc.message}")
+
+
+def _simulate_inbound(distributor_id: UUID, phone: str, text: str, base_url: str) -> None:
+    """Post a signed message to the local generic webhook, as a messaging relay would."""
+    from src.webhooks.providers.generic import sign
+
+    if not settings.GENERIC_WEBHOOK_SECRET:
+        sys.exit("GENERIC_WEBHOOK_SECRET is not set")
+    body = json.dumps({"event_id": f"sim-{uuid4()}", "event_type": "message.received", "message": {
+        "external_message_id": f"sim-{uuid4()}", "from_phone": phone, "message_type": "TEXT", "content": text,
+    }}).encode()
+    timestamp = str(int(time.time()))
+    response = httpx.post(f"{base_url}/api/v1/webhooks/generic/{distributor_id}", content=body, timeout=30, headers={
+        "Content-Type": "application/json", "X-Webhook-Timestamp": timestamp,
+        "X-Webhook-Signature": sign(settings.GENERIC_WEBHOOK_SECRET, timestamp, body)})
+    print(response.status_code, response.text)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -55,7 +120,20 @@ def main(argv: list[str] | None = None) -> None:
     u.add_argument("--email", required=True)
     u.add_argument("--role", choices=[r.value for r in UserRole], default=UserRole.STAFF.value)
 
+    k = sub.add_parser("kipps-setup", help="check (or create) the Kipps CMS fields and tags the workflow uses")
+    k.add_argument("--apply", action="store_true", help="create what is missing in the workspace")
+
+    i = sub.add_parser("simulate-inbound", help="post a signed inbound message to a running API (demo, development)")
+    i.add_argument("--distributor-id", required=True, type=UUID)
+    i.add_argument("--from", dest="phone", required=True)
+    i.add_argument("--text", required=True)
+    i.add_argument("--base-url", default="http://localhost:8000")
+
     args = parser.parse_args(argv)
+    if args.command == "kipps-setup":
+        return _kipps_setup(args.apply)
+    if args.command == "simulate-inbound":
+        return _simulate_inbound(args.distributor_id, args.phone, args.text, args.base_url.rstrip("/"))
     password = _password()
     try:
         with session_scope() as session:

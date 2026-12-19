@@ -34,6 +34,7 @@ from src.models.background_job import BackgroundJob
 from src.models.conversation import Conversation, ConversationStatus
 from src.models.notification import NotificationAudience, NotificationType
 from src.models.order import Order, OrderStatus
+from src.models.quotation import SalesQuotation
 from src.models.retailer import Retailer
 from src.notifications import templates
 from src.notifications.templates import TemplateError, format_inr
@@ -45,7 +46,9 @@ APPROVAL_REMINDER = "reminder.approval_pending"
 PROCESSING_REMINDER = "reminder.order_processing"
 EXCEPTION_FOLLOWUP = "reminder.exception_followup"
 PAYMENT_REMINDER = "reminder.payment"
-REMINDER_JOB_TYPES = (APPROVAL_REMINDER, PROCESSING_REMINDER, EXCEPTION_FOLLOWUP, PAYMENT_REMINDER)
+QUOTATION_FOLLOWUP = "reminder.quotation_followup"  # handled in services.quotation_jobs
+REMINDER_JOB_TYPES = (APPROVAL_REMINDER, PROCESSING_REMINDER, EXCEPTION_FOLLOWUP, PAYMENT_REMINDER,
+                      QUOTATION_FOLLOWUP)
 
 T = NotificationType
 CLOSED_ORDER = frozenset({OrderStatus.CANCELLED, OrderStatus.REJECTED})
@@ -213,6 +216,13 @@ class SendNotificationJob:
                 return _skipped("CONVERSATION_RESOLVED")
             context = {"retailer_name": _retailer_name(session, d, conversation.retailer_id),
                        "reason": _reason_label(p.get("reason_code"))}
+        elif entity_type == "quotation":
+            quotation = _scoped(session, SalesQuotation, d, entity_id, "quotation")
+            context = {"quotation_number": quotation.quotation_number, "amount": format_inr(quotation.total_amount),
+                       "retailer_name": _retailer_name(session, d, quotation.retailer_id),
+                       "reason": _reason_label(p.get("reason_code"))}
+            if quotation.converted_order_id:
+                context["order_number"] = _scoped(session, Order, d, quotation.converted_order_id, "order").order_number
         else:
             raise PermanentJobError("INVALID_PAYLOAD", f"unsupported entity type {entity_type!r}")
 

@@ -2,7 +2,8 @@ from datetime import datetime
 from enum import Enum
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field
 
 from src.models.base import BaseModel
@@ -28,6 +29,8 @@ class ReplyKind(str, Enum):
     FALLBACK = "FALLBACK"
     STAFF_REPLY = "STAFF_REPLY"
     NOTIFICATION = "NOTIFICATION"  # proactive: confirmations, status updates, reminders
+    QUOTATION = "QUOTATION"
+    QUOTATION_FOLLOWUP = "QUOTATION_FOLLOWUP"
 
 
 class OutboundDelivery(BaseModel, table=True):
@@ -60,6 +63,11 @@ class OutboundDelivery(BaseModel, table=True):
     provider: str = Field(max_length=50)
     status: DeliveryStatus = Field(default=DeliveryStatus.PENDING)
     attempts: int = Field(default=0)
+
+    # Approved WhatsApp template carrying the same content, for providers that
+    # cannot send free text. Positional values for {{1}}, {{2}}...
+    template_name: str | None = Field(default=None, max_length=200)
+    template_parameters: list[str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
 
     external_message_id: str | None = Field(default=None, max_length=255)
     provider_status: str | None = Field(default=None, max_length=100)

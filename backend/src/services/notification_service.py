@@ -61,7 +61,8 @@ SETTINGS_FIELDS = (
     "retailer_notifications_enabled", "timezone", "quiet_hours_start", "quiet_hours_end", "default_language",
     "approval_reminder_minutes", "processing_reminder_hours", "exception_followup_minutes",
     "payment_terms_days", "payment_reminder_days_before", "overdue_reminder_interval_days",
-    "overdue_reminder_max",
+    "overdue_reminder_max", "quotation_followup_enabled", "quotation_followup_delay_minutes",
+    "quotation_validity_hours",
 )
 # Local time at which date-based reminders (payments) are sent.
 REMINDER_LOCAL_TIME = time(10, 0)
@@ -190,6 +191,9 @@ def notify_retailer(
     job_id: UUID | None = None,
     respect_quiet_hours: bool = False,
     now: datetime | None = None,
+    kind: ReplyKind = ReplyKind.NOTIFICATION,
+    template_name: str | None = None,
+    template_parameters: list[str] | None = None,
 ) -> Notification:
     """
     Queue a WhatsApp notification to a retailer (caller's transaction).
@@ -241,8 +245,9 @@ def notify_retailer(
         session, distributor_id, retailer.id, ConversationChannel.WHATSAPP
     )
     delivery = outbound_message_service.queue_reply(
-        session, conversation, text=text, kind=ReplyKind.NOTIFICATION,
+        session, conversation, text=text, kind=kind,
         idempotency_key=f"notification:{idempotency_key}"[:200], sender_type=MessageSenderType.SYSTEM,
+        template_name=template_name, template_parameters=template_parameters,
     )
     return record(N.QUEUED, outbound_delivery_id=delivery.id)
 

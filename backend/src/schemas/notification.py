@@ -58,7 +58,7 @@ class ReminderRead(SQLModel):
     @classmethod
     def of(cls, job: BackgroundJob) -> "ReminderRead":
         entity_type, entity_id = next(
-            ((key.removesuffix("_id"), str(job.payload[key])) for key in ("approval_id", "order_id", "conversation_id")
+            ((key.removesuffix("_id"), str(job.payload[key])) for key in ("approval_id", "order_id", "conversation_id", "quotation_id")
              if job.payload.get(key)), (None, None))
         return cls(id=job.id, reminder_type=job.job_type, status=job.status, run_at=job.run_at,
                    entity_type=entity_type, entity_id=entity_id, attempt_count=job.attempt_count,
@@ -121,10 +121,17 @@ class NotificationSettingsRead(SQLModel):
     payment_reminder_days_before: int
     overdue_reminder_interval_days: int
     overdue_reminder_max: int
+    quotation_followup_enabled: bool
+    quotation_followup_delay_minutes: int | None
+    quotation_validity_hours: int | None
 
 
 class NotificationSettingsUpdate(SQLModel):
-    """Omit a field to keep it. A reminder delay of null turns that reminder off."""
+    """
+    Omit a field to keep it. A reminder delay of null turns that reminder off,
+    except quotation_followup_delay_minutes and quotation_validity_hours, where
+    null means the server default (use quotation_followup_enabled to turn off).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -140,9 +147,13 @@ class NotificationSettingsUpdate(SQLModel):
     payment_reminder_days_before: int | None = Field(default=None, ge=0, le=30)
     overdue_reminder_interval_days: int | None = Field(default=None, gt=0, le=90)
     overdue_reminder_max: int | None = Field(default=None, ge=0, le=12)
+    quotation_followup_enabled: bool | None = None
+    quotation_followup_delay_minutes: int | None = Field(default=None, gt=0, le=60 * 24 * 30)
+    quotation_validity_hours: int | None = Field(default=None, gt=0, le=24 * 90)
 
     @field_validator("retailer_notifications_enabled", "timezone", "default_language",
-                     "payment_reminder_days_before", "overdue_reminder_interval_days", "overdue_reminder_max")
+                     "payment_reminder_days_before", "overdue_reminder_interval_days", "overdue_reminder_max",
+                     "quotation_followup_enabled")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:

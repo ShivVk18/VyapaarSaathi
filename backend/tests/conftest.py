@@ -31,6 +31,11 @@ if not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
 # Must happen before anything imports src.core.config.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["JWT_SECRET_KEY"] = secrets.token_urlsafe(48)
+# Never let a developer's .env point the tests at the real Kipps workspace.
+os.environ["MESSAGING_PROVIDER"] = "none"
+os.environ["CRM_PROVIDER"] = "none"
+os.environ["KIPPS_API_KEY"] = ""
+os.environ["KIPPS_POLL_DISTRIBUTOR_ID"] = ""
 
 
 def _prepare_test_database() -> None:

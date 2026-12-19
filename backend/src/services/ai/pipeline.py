@@ -45,10 +45,18 @@ from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineActi
 from src.models.outbound_delivery import ReplyKind
 from src.models.base import utc_now
 from src.models.conversation import Conversation
-from src.models.message import Message, MessageDirection, MessageProcessingStatus
+from src.models.message import Message, MessageDirection, MessageProcessingStatus, MessageSenderType
 from src.models.order_draft import DecisionOutcome, DraftChangeSource, OrderDraft
+from src.models.quotation import InquiryStatus, SalesQuotation
 from src.models.user import User
-from src.services import conversation_service, message_service, order_draft_service, outbound_message_service
+from src.services import (
+    conversation_service,
+    message_service,
+    order_draft_service,
+    outbound_message_service,
+    quotation_service,
+    sales_inquiry_service,
+)
 from src.services.ai.analyzer import MessageAnalyzer, get_analyzer
 from src.services.ai.context_manager import ContextManager
 from src.services.ai.enquiry import answer_enquiry
@@ -56,6 +64,7 @@ from src.services.ai.escalation import EscalationReason, history_escalation, rec
 from src.services.ai.guardrails import InputStatus, verify_reply
 from src.services.ai.policy import Band, intent_band
 from src.services.ai.product_resolver import ProductResolver
+from src.services.ai.quote_request import QuoteReply, classify_reply, is_addition, requested_items
 from src.services.ai.schemas import (
     HUMAN_INTENTS,
     ORDER_INTENTS,
@@ -85,6 +94,11 @@ REPLY_DRAFT_CANCELLED = "Theek hai, ye order cancel kar diya gaya hai."
 REPLY_CONFIRMED = "Dhanyavaad! Aapka order confirm karne ke liye team ko bhej diya gaya hai."
 REPLY_CONFIRMED_APPROVAL = "Dhanyavaad! Aapka order approval ke liye bhej diya gaya hai. Approval ke baad confirm hoga."
 FOLLOWUP_NOTE = "Aapke dusre sawal ka jawab hamari team degi."
+REPLY_QUOTE_REJECTED = "Theek hai, ye quotation band kar di gayi hai. Kabhi bhi naya rate pooch sakte hain."
+REPLY_QUOTE_LATER = "Theek hai. Quotation {number} {until} tak valid hai. Order karna ho to 'haan' likhein."
+REPLY_QUOTE_WHICH = "Kaunsi quotation ke liye? Number likhein: {numbers}"
+REPLY_QUOTE_EXPIRED = "Quotation {number} ki validity khatam ho gayi hai. Naye rate ke liye product aur quantity likhein."
+INTRO_REQUOTED = "Pichli quotation ab valid nahi hai. Naya rate:"
 REPLY_RULES_NOTE = "Price, credit limit aur stock ke niyam sirf distributor badal sakte hain."
 
 P = MessageProcessingStatus
@@ -121,6 +135,8 @@ class _Outcome:
     understanding_failure: bool = False
     # Database amounts an enquiry reply may contain (reply guard).
     amounts: set[Decimal] = field(default_factory=set)
+    # A quotation issued for this message; the reply is its text.
+    quotation: SalesQuotation | None = None
 
 
 # --- phase 1 ------------------------------------------------------------------
@@ -210,13 +226,107 @@ def _has_new_lines(extraction: OrderExtraction) -> bool:
     )
 
 
+SALES_INTENTS = (Intent.ORDER, Intent.REPEAT_ORDER, Intent.PRICE_ENQUIRY, Intent.STOCK_ENQUIRY, Intent.PRODUCT_ENQUIRY)
+
+
+def _issue_quotation(session: Session, conversation: Conversation, draft: OrderDraft, *,
+                     intro: str | None = None) -> _Outcome:
+    """The draft is complete and priced: snapshot it and reply with the quotation."""
+    quotation = quotation_service.issue_for_draft_in_tx(session, draft, actor=AI_AGENT_ACTOR)
+    text = quotation_service.text_of(session, quotation, intro=intro,
+                                     needs_approval=draft.decision == DecisionOutcome.CREDIT_LIMIT_EXCEEDED)
+    return _Outcome(EngineAction.DRAFT_UPDATED, draft, draft.decision, text, quotation=quotation,
+                    notes=[f"quotation {quotation.quotation_number} issued"])
+
+
+def _accept_quotation(session: Session, conversation: Conversation, message: Message, draft: OrderDraft,
+                      quotation: SalesQuotation | None) -> _Outcome:
+    """
+    "haan" on a quoted draft. It accepts exactly the quotation the retailer
+    saw. If that one expired, or staff edited the draft since, a fresh
+    quotation is sent instead and needs its own yes.
+    """
+    if quotation is not None and quotation.draft_version == draft.version \
+            and not quotation_service.is_expired(quotation):
+        quotation_service.accept_in_tx(session, quotation, actor=AI_AGENT_ACTOR, message_id=message.id)
+        draft.retailer_confirmed_version, draft.retailer_confirmed_message_id = draft.version, message.id
+        draft.updated_at = utc_now()
+        session.add(draft)
+        reply = REPLY_CONFIRMED_APPROVAL if draft.decision == DecisionOutcome.CREDIT_LIMIT_EXCEEDED else REPLY_CONFIRMED
+        return _Outcome(EngineAction.RETAILER_CONFIRMED, draft, draft.decision, reply,
+                        notes=[f"quotation {quotation.quotation_number} accepted"])
+    if quotation is not None and quotation_service.is_expired(quotation):
+        quotation_service.expire_in_tx(session, quotation, actor=AI_AGENT_ACTOR)
+    decision = order_draft_service.store(
+        session, draft, order_draft_service.lines_of(draft), source=DraftChangeSource.MESSAGE,
+        changes=[{"op": "REVALIDATED", "reason": "quotation no longer valid"}], message_id=message.id)
+    if decision.outcome in order_draft_service.CONFIRMABLE:
+        return _issue_quotation(session, conversation, draft, intro=INTRO_REQUOTED)
+    return _Outcome(EngineAction.CLARIFICATION_REQUESTED, draft, decision.outcome, decision.reply)
+
+
+def _later_reply(session: Session, quotation: SalesQuotation) -> str:
+    until = quotation_service.valid_until_text(session, quotation)
+    return REPLY_QUOTE_LATER.format(number=quotation.quotation_number, until=until)
+
+
+def _answer_staff_quotation(session: Session, conversation: Conversation, message: Message, text: str,
+                            u: MessageUnderstanding, escalate) -> _Outcome | None:
+    """
+    A reply to a quotation staff sent (there is no conversation draft). The
+    retailer is the conversation's verified one, so only their own quotations
+    can match. None if the message is not an answer to one.
+    """
+    reply = classify_reply(text, u)
+    if reply is None:
+        return None
+    pending = quotation_service.pending_staff_quotations(session, conversation.distributor_id, conversation.retailer_id)
+    if not pending:
+        return None
+    named = [q for q in pending if q.quotation_number.lower() in text.lower()]
+    candidates = named or pending
+    if reply == QuoteReply.NEGOTIATE:
+        return escalate(EscalationReason.HUMAN_INTENT, "retailer wants a different rate")
+    if len(candidates) > 1:
+        numbers = ", ".join(q.quotation_number for q in candidates)
+        return _Outcome(EngineAction.CLARIFICATION_REQUESTED, None, None, REPLY_QUOTE_WHICH.format(numbers=numbers))
+    quotation = candidates[0]
+    if quotation_service.is_expired(quotation):
+        quotation_service.expire_in_tx(session, quotation, actor=AI_AGENT_ACTOR)
+        return _Outcome(EngineAction.CLARIFICATION_REQUESTED, None, None,
+                        REPLY_QUOTE_EXPIRED.format(number=quotation.quotation_number))
+    if reply == QuoteReply.ACCEPT:
+        quotation_service.accept_in_tx(session, quotation, actor=AI_AGENT_ACTOR, message_id=message.id)
+        return _Outcome(EngineAction.RETAILER_CONFIRMED, None, None, REPLY_CONFIRMED)
+    if reply == QuoteReply.REJECT:
+        quotation_service.reject_in_tx(session, quotation, actor=AI_AGENT_ACTOR, reason="retailer declined")
+        return _Outcome(EngineAction.ENQUIRY_ANSWERED, None, None, REPLY_QUOTE_REJECTED)
+    return _Outcome(EngineAction.ENQUIRY_ANSWERED, None, None, _later_reply(session, quotation))
+
+
+def _supersede(session: Session, draft: OrderDraft, message: Message) -> None:
+    order_draft_service.cancel_draft(session, draft, source=DraftChangeSource.MESSAGE, actor=AI_AGENT_ACTOR,
+                                     reason="replaced by a new request", message_id=message.id, superseded=True)
+    session.flush()
+
+
 def _decide(session: Session, conversation: Conversation, message: Message, draft: OrderDraft | None,
-            u: MessageUnderstanding) -> _Outcome:
+            u: MessageUnderstanding, text: str) -> _Outcome:
     intent = u.intent
     primary = intent.intent
     extraction = u.extraction or OrderExtraction(intent=primary)
 
+    def note_enquiry(items: list[dict[str, Any]], *, quote: bool = False) -> None:
+        sales_inquiry_service.record(session, conversation, message, intent=primary.value, items=items,
+                                     quote_requested=quote)
+
+    def mentioned() -> list[dict[str, Any]]:
+        return [{"product": name[:200], "product_id": None, "quantity": None, "unit": None}
+                for name in intent.extracted_entities.get("product_mentions") or [] if isinstance(name, str)][:10]
+
     if not conversation_service.ai_may_respond(conversation):
+        if primary in SALES_INTENTS and mentioned():
+            note_enquiry(mentioned())  # still buying interest, though a person answers it
         return _Outcome(EngineAction.NO_ACTION, draft, notes=[f"conversation is {conversation.status.value}; AI does not act"])
 
     def escalate(reason: EscalationReason, note: str) -> _Outcome:
@@ -239,6 +349,46 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
 
     human_followup = any(i in HUMAN_INTENTS for i in intent.secondary_intents)
 
+    # Answers to an open quotation.
+    quoted = draft is not None and draft.quote_requested
+    live = quotation_service.live_for_draft(session, draft) if quoted else None
+    if live is not None and not draft.clarifications and primary not in HUMAN_INTENTS:
+        quote_reply = classify_reply(text, u)
+        if quote_reply == QuoteReply.NEGOTIATE:
+            return escalate(EscalationReason.HUMAN_INTENT, "retailer wants a different rate")
+        if quote_reply == QuoteReply.ACCEPT:
+            return _accept_quotation(session, conversation, message, draft, live)
+        if quote_reply == QuoteReply.REJECT:
+            order_draft_service.cancel_draft(session, draft, source=DraftChangeSource.MESSAGE, actor=AI_AGENT_ACTOR,
+                                             reason="retailer declined", message_id=message.id)
+            return _Outcome(EngineAction.DRAFT_CANCELLED, draft, draft.decision, REPLY_QUOTE_REJECTED)
+        if quote_reply == QuoteReply.LATER:
+            return _Outcome(EngineAction.ENQUIRY_ANSWERED, draft, draft.decision, _later_reply(session, live))
+    if draft is None and primary not in HUMAN_INTENTS:
+        answered = _answer_staff_quotation(session, conversation, message, text, u, escalate)
+        if answered is not None:
+            return answered
+
+    # "10 peti Coke ka rate batao": the items go through the same draft an order
+    # would (resolution, questions, validation), which ends in a quotation.
+    # An order the retailer is already building is left alone.
+    is_quote = False
+    if primary not in HUMAN_INTENTS and primary != Intent.CANCEL_ORDER and (draft is None or quoted):
+        quote_items = requested_items(text, u)
+        if quote_items:
+            is_quote = True
+            extraction = OrderExtraction(intent=Intent.ORDER, items=quote_items,
+                                         pricing_reference=extraction.pricing_reference,
+                                         security_flags=extraction.security_flags)
+            if draft is not None and not is_addition(text):
+                _supersede(session, draft, message)
+                draft, live, quoted = None, None, False
+    if quoted and live is None and not is_quote and not draft.clarifications \
+            and primary in ORDER_INTENTS and _has_new_lines(extraction):
+        # An expired quotation must not swallow a new order.
+        _supersede(session, draft, message)
+        draft, quoted = None, False
+
     if primary == Intent.CANCEL_ORDER:
         if draft is not None:
             order_draft_service.cancel_draft(session, draft, source=DraftChangeSource.MESSAGE, actor=AI_AGENT_ACTOR,
@@ -255,11 +405,13 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
     # A reply to an open draft ("haan", "20", "250g wala") is interpreted against it.
     answering = draft is not None and primary in (*ORDER_INTENTS, Intent.UNKNOWN) and (
         extraction.confirmation is not None or bool(extraction.items) or bool(draft.clarifications))
-    if not answering:
+    if not answering and not is_quote:
         if primary in ENQUIRY_INTENTS:
             answer = answer_enquiry(session, conversation, u)
             if answer is None:
                 return _Outcome(EngineAction.NO_ACTION, draft, notes=[f"{primary.value} left for staff"])
+            if primary in SALES_INTENTS and mentioned():
+                note_enquiry(mentioned())
             action = EngineAction.CLARIFICATION_REQUESTED if answer.clarification else EngineAction.ENQUIRY_ANSWERED
             return _Outcome(action, draft, draft.decision if draft else None, answer.reply,
                             notes=[f"{primary.value} answered from the database"], amounts=answer.amounts)
@@ -289,10 +441,11 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
                          if candidates else "Pichla order nahi mila. Kripya batayein kya bhejna hai.")
                 return _Outcome(EngineAction.CLARIFICATION_REQUESTED, None, None, reply)
         draft = order_draft_service.new_draft(session, conversation, message_id=message.id)
+        draft.quote_requested = is_quote
         is_new = True
 
     result = ctx.apply(lines=order_draft_service.lines_of(draft), clarifications=draft.clarifications,
-                       decision=draft.decision, extraction=extraction, raw_text=message.content or "")
+                       decision=draft.decision, extraction=extraction, raw_text=text)
 
     if extraction.pricing_reference is not None:
         draft.pricing_reference = extraction.pricing_reference.model_dump(mode="json")
@@ -309,6 +462,9 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
                                          reason="retailer declined", message_id=message.id)
         return _Outcome(EngineAction.DRAFT_CANCELLED, draft, draft.decision, _join(REPLY_DRAFT_CANCELLED, followup))
 
+    if result.retailer_confirmed and not result.changed and draft.quote_requested:
+        return _accept_quotation(session, conversation, message, draft, live)
+
     if result.retailer_confirmed and not result.changed:
         draft.retailer_confirmed_version = draft.version
         draft.retailer_confirmed_message_id = message.id
@@ -322,11 +478,22 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
             session, draft, result.lines, source=DraftChangeSource.MESSAGE, changes=result.changes,
             message_id=message.id, new_version=not is_new,
         )
+        confirmable = decision.outcome in order_draft_service.CONFIRMABLE
+        sales_inquiry_service.record(
+            session, conversation, message, draft=draft, quote_requested=draft.quote_requested,
+            intent=(Intent.PRICE_ENQUIRY if draft.quote_requested else primary).value,
+            items=sales_inquiry_service.items_of_draft(draft),
+            status=InquiryStatus.RECEIVED if confirmable else InquiryStatus.NEEDS_CLARIFICATION)
         if decision.check_failures:
             return _Outcome(EngineAction.HUMAN_HANDOFF, draft, DecisionOutcome.HUMAN_HANDOFF, REPLY_HANDOFF,
                             human_reason="decision check failed: " + "; ".join(decision.check_failures),
                             escalation=EscalationReason.DECISION_CHECK_FAILED)
-        action = (EngineAction.DRAFT_UPDATED if decision.outcome in order_draft_service.CONFIRMABLE
+        if confirmable and draft.quote_requested and not result.questions:
+            outcome = _issue_quotation(session, conversation, draft)
+            outcome.reply = _join(outcome.reply, followup)
+            outcome.human_reason = "secondary intent needs staff" if human_followup else None
+            return outcome
+        action = (EngineAction.DRAFT_UPDATED if confirmable
                   else EngineAction.CLARIFICATION_REQUESTED)
         return _Outcome(action, draft, decision.outcome, _join(*result.questions, decision.reply, followup),
                         human_reason="secondary intent needs staff" if human_followup else None)
@@ -391,7 +558,7 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
         draft = order_draft_service.active_draft(session, distributor_id, conversation.id, lock=True)
         before = (draft.id, draft.version) if draft else None
 
-        outcome = _decide(session, conversation, message, draft, u)
+        outcome = _decide(session, conversation, message, draft, u, claim.text)
         flags = [f.value for f in u.intent.security_flags]
         now = utc_now()
 
@@ -457,10 +624,17 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
         analysis.prompt_version, analysis.model_version = u.prompt_version, usage.get("model_version")
         analysis.latency_ms, analysis.input_status = latency_ms, u.input_status
         analysis.escalation_reason = outcome.escalation.value if outcome.escalation else None
+        # A reply replaced by the guard or by a handoff notice is not the quotation.
+        sends_quotation = outcome.quotation is not None and outcome.escalation is None and not reply_problems
         if deliver_reply and outcome.reply:
-            delivery = outbound_message_service.queue_reply(
-                session, conversation, text=outcome.reply, kind=_reply_kind(outcome, u.intent.intent),
-                idempotency_key=f"ai-reply:{message.id}")
+            if sends_quotation:
+                delivery = quotation_service.queue_in_tx(
+                    session, outcome.quotation, conversation, text=outcome.reply,
+                    idempotency_key=f"ai-reply:{message.id}", sender_type=MessageSenderType.AI_AGENT)
+            else:
+                delivery = outbound_message_service.queue_reply(
+                    session, conversation, text=outcome.reply, kind=_reply_kind(outcome, u.intent.intent),
+                    idempotency_key=f"ai-reply:{message.id}")
             trace["reply_delivery"] = {"delivery_id": str(delivery.id), "kind": delivery.kind.value} if delivery else None
         analysis.trace = trace
         analysis.status, analysis.completed_at = AnalysisStatus.COMPLETED, now

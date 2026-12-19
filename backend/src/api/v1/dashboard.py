@@ -2,7 +2,8 @@
 Dashboard analytics, read-only, for the caller's distributor only (taken
 from the access token; no route accepts a distributor id).
 
-  dashboard:read (OWNER, STAFF)     overview, sales, orders, retailers, inventory, insights
+  dashboard:read (OWNER, STAFF)     overview, sales, orders, retailers, inventory, insights,
+                                    conversions
   + credit:read (OWNER)             credit; credit figures inside the other responses
 
 Dates are calendar dates in the distributor's timezone, both inclusive;
@@ -22,7 +23,7 @@ from src.core.security import require_permissions
 from src.models.base import utc_now
 from src.models.user import User
 from src.schemas import dashboard as schemas
-from src.services.dashboard import credit, insights, inventory, orders, overview, retailers, sales
+from src.services.dashboard import conversions, credit, insights, inventory, orders, overview, retailers, sales
 from src.services.dashboard.common import limit_statement_time, resolve_range, tenant_zone
 from src.services.exceptions import InvalidInputError
 
@@ -138,6 +139,19 @@ def get_credit(
     now, r = _context(session, user, start_date, end_date, group_by)
     return credit.credit(session, user.distributor_id, r, group_by=group_by, now=now, top=top,
                          approaching_pct=approaching_pct, skip=skip, limit=limit)
+
+
+@router.get("/conversions", response_model=schemas.Conversions)
+def get_conversions(
+    start_date: date | None = START,
+    end_date: date | None = END,
+    group_by: GroupByParam = Query(default="day"),
+    user: User = Depends(reader),
+    session: Session = Depends(get_session),
+):
+    """Inquiry -> quotation -> order: counts, rates, follow-up results and what is waiting now."""
+    now, r = _context(session, user, start_date, end_date, group_by)
+    return conversions.conversions(session, user.distributor_id, r, group_by=group_by, now=now)
 
 
 @router.get("/insights", response_model=schemas.Insights)

@@ -47,6 +47,16 @@ from src.models.notification import (
     NotificationStatus,
     NotificationType,
 )
+from src.models.quotation import (
+    CrmContact,
+    FollowUpStatus,
+    InquiryStatus,
+    QuotationFollowUp,
+    QuotationStatus,
+    SalesInquiry,
+    SalesQuotation,
+    SalesQuotationItem,
+)
 from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineAction
 
 __all__ = [
@@ -107,4 +117,12 @@ __all__ = [
     "NotificationSettings",
     "NotificationStatus",
     "NotificationType",
+    "SalesInquiry",
+    "InquiryStatus",
+    "SalesQuotation",
+    "SalesQuotationItem",
+    "QuotationStatus",
+    "QuotationFollowUp",
+    "FollowUpStatus",
+    "CrmContact",
 ]

@@ -343,3 +343,40 @@ class Insights(_Out):
     limit: int
     credit_insights_included: bool
     items: list[Insight]
+
+
+class ConversionPoint(_Out):
+    period_start: date
+    quotations: int
+    converted: int
+    quoted_value: Decimal
+    converted_value: Decimal
+
+
+class OpenQuotations(_Out):
+    count: int
+    value: Decimal
+
+
+class Conversions(_Out):
+    start_date: date
+    end_date: date
+    timezone: str
+    currency: str
+    group_by: str
+    inquiries: int
+    inquiries_by_status: dict[str, int]
+    quotations: int
+    quotations_by_status: dict[str, int]
+    quoted_value: Decimal
+    converted_value: Decimal
+    acceptance_rate_pct: Decimal | None
+    conversion_rate_pct: Decimal | None
+    average_hours_to_accept: Decimal | None
+    followups_sent: int
+    accepted_after_followup: int
+    awaiting_reply: OpenQuotations
+    pending_followups: int
+    needing_attention: int
+    trend: list[ConversionPoint]
+    generated_at: datetime

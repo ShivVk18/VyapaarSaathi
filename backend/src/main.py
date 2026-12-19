@@ -15,6 +15,7 @@ from src.api.v1.notifications import jobs_router, notifications_router, reminder
 from src.api.v1.observability import audit_router, events_router, outbox_router
 from src.api.v1.orders import router as orders_router
 from src.api.v1.products import router as products_router
+from src.api.v1.quotations import inquiries_router, router as quotations_router
 from src.api.v1.retailer_pricing import router as retailer_pricing_router
 from src.api.v1.retailers import router as retailers_router
 from src.api.v1.stock_movements import router as stock_movements_router
@@ -39,6 +40,8 @@ for router in (
     inventory_router,
     retailer_pricing_router,
     orders_router,
+    quotations_router,
+    inquiries_router,
     stock_movements_router,
     credit_ledger_router,
     approvals_router,

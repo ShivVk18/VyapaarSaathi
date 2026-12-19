@@ -1,7 +1,8 @@
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -119,8 +120,11 @@ class Settings(BaseSettings):
     # Default region for phone numbers written without a country code.
     PHONE_DEFAULT_REGION: str = "IN"
     # Outbound provider: "none" stores replies without sending them (staff
-    # see them as NOT_SENT); "kipps" uses the documented Kipps.AI API.
-    MESSAGING_PROVIDER: Literal["none", "kipps"] = "none"
+    # see them as NOT_SENT); "kipps" uses the documented Kipps.AI API;
+    # "console" is a local simulator for demos: nothing leaves the machine.
+    MESSAGING_PROVIDER: Literal["none", "kipps", "console"] = "none"
+    # Where retailer contacts and sales interest are saved: "kipps" = Kipps CMS.
+    CRM_PROVIDER: Literal["none", "kipps"] = "none"
     # Kipps.AI developer API (https://docs.kipps.ai/developer-api):
     # header "Authorization: Api-Key <key>".
     KIPPS_API_BASE_URL: str = "https://backend.kipps.ai"
@@ -128,11 +132,38 @@ class Settings(BaseSettings):
     # Optional `agent_uuid` of the WhatsApp agent used for template sends.
     KIPPS_WHATSAPP_AGENT_UUID: str | None = None
     KIPPS_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
+    # Names of approved WhatsApp templates (Kipps.AI sends templates only).
+    # Without them quotations and follow-ups are marked UNSUPPORTED for staff.
+    # Their variables are listed in src/services/quotation_texts.py.
+    KIPPS_QUOTATION_TEMPLATE: str | None = None
+    KIPPS_FOLLOWUP_TEMPLATE: str | None = None
+    # Incoming WhatsApp messages, read by src.workers.kipps_poller. Off until
+    # this names the distributor that owns the agent's WhatsApp number.
+    KIPPS_POLL_DISTRIBUTOR_ID: UUID | None = None
+    KIPPS_POLL_INTERVAL_SECONDS: float = Field(default=5.0, ge=2, le=300)
+    # Older messages (first start, long downtime) are recorded, not acted on.
+    KIPPS_POLL_MAX_AGE_MINUTES: int = Field(default=60, ge=1, le=60 * 24 * 7)
+
+    # --- quotations ------------------------------------------------------------
+    # Defaults; a distributor can override them in its notification settings.
+    QUOTATION_VALIDITY_HOURS: int = Field(default=24, ge=1, le=24 * 90)
+    # Master switch: False turns follow-ups off for every distributor.
+    QUOTATION_FOLLOWUP_ENABLED: bool = True
+    QUOTATION_FOLLOWUP_DELAY_MINUTES: int = Field(default=120, ge=1, le=60 * 24 * 30)
+
+    @field_validator("KIPPS_POLL_DISTRIBUTOR_ID", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value):
+        return None if value == "" else value
 
     @model_validator(mode="after")
     def _messaging_configured(self) -> "Settings":
         if self.MESSAGING_PROVIDER == "kipps" and not self.KIPPS_API_KEY:
             raise ValueError("MESSAGING_PROVIDER=kipps requires KIPPS_API_KEY")
+        if self.CRM_PROVIDER == "kipps" and not self.KIPPS_API_KEY:
+            raise ValueError("CRM_PROVIDER=kipps requires KIPPS_API_KEY")
+        if self.KIPPS_POLL_DISTRIBUTOR_ID and not (self.KIPPS_API_KEY and self.KIPPS_WHATSAPP_AGENT_UUID):
+            raise ValueError("KIPPS_POLL_DISTRIBUTOR_ID requires KIPPS_API_KEY and KIPPS_WHATSAPP_AGENT_UUID")
         return self
 
     @model_validator(mode="after")

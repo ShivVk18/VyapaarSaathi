@@ -10,8 +10,9 @@ ids, error details or credit limits.
 
 Retailer-facing texts go out over WhatsApp as free text. Kipps.AI documents
 template sends only (pre-approved WhatsApp templates), so with
-MESSAGING_PROVIDER=kipps these are stored and marked UNSUPPORTED; see
-src/integrations/kipps/adapter.py.
+MESSAGING_PROVIDER=kipps these are stored and marked UNSUPPORTED (quotations
+and follow-ups are sent with their approved template instead); see
+src/integrations/kipps/adapter.py and src/services/quotation_texts.py.
 """
 
 from decimal import ROUND_HALF_UP, Decimal
@@ -47,6 +48,9 @@ TITLES: dict[tuple[T, str], str] = {
     (T.STAFF_HANDOFF_REQUIRED, REMINDER): "Conversation still waiting for a person",
     (T.PAYMENT_REMINDER, DUE_SOON): "Payment due reminder",
     (T.PAYMENT_REMINDER, OVERDUE): "Overdue payment reminder",
+    (T.QUOTATION_FOLLOWUP, DEFAULT): "Quotation follow-up",
+    (T.QUOTATION_ACCEPTED, DEFAULT): "Quotation accepted: confirm the order",
+    (T.QUOTATION_NEEDS_ATTENTION, DEFAULT): "Quotation needs attention",
 }
 
 
@@ -86,6 +90,15 @@ TEMPLATES: dict[tuple[T, str], dict[L, str]] = {
         L.HINGLISH: "{business_name}: order {order_number} ka {amount} payment {due_date} ko due tha. "
                     "Kripya jaldi payment karein. Agar payment ho gaya hai to ise ignore karein.",
     },
+    (T.QUOTATION_FOLLOWUP, DEFAULT): {
+        L.EN: "{business_name}: hello {retailer_name}, your quotation {quotation_number} ({items}, total {amount}) "
+              "is valid until {valid_until}. Reply 'yes' to order, or 'no' if you do not need it.",
+        L.HI: "{business_name}: नमस्ते {retailer_name}, आपकी कोटेशन {quotation_number} ({items}, कुल {amount}) "
+              "{valid_until} तक मान्य है। ऑर्डर के लिए 'हाँ' लिखें, नहीं चाहिए तो 'नहीं' लिखें।",
+        L.HINGLISH: "{business_name}: namaste {retailer_name}, aapki quotation {quotation_number} ({items}, "
+                    "total {amount}) {valid_until} tak valid hai. Order ke liye 'haan' likhein, nahi chahiye "
+                    "to 'nahi' likhein.",
+    },
     # --- staff (in-app) -----------------------------------------------------------------
     (T.APPROVAL_REQUIRED, DEFAULT): {
         L.EN: "Order {order_number} from {retailer_name} ({amount}) needs approval: {reason}",
@@ -114,6 +127,19 @@ TEMPLATES: dict[tuple[T, str], dict[L, str]] = {
               "प्रोसेस नहीं हुआ है।",
         L.HINGLISH: "{retailer_name} ka order {order_number} {confirmed_on} ko confirm hua tha aur abhi "
                     "tak process nahi hua hai.",
+    },
+    (T.QUOTATION_ACCEPTED, DEFAULT): {
+        L.EN: "{retailer_name} accepted quotation {quotation_number} ({amount}). Order {order_number} is waiting "
+              "for your confirmation.",
+        L.HI: "{retailer_name} ने कोटेशन {quotation_number} ({amount}) स्वीकार की। ऑर्डर {order_number} आपकी "
+              "पुष्टि की प्रतीक्षा में है।",
+        L.HINGLISH: "{retailer_name} ne quotation {quotation_number} ({amount}) accept ki. Order {order_number} "
+                    "aapke confirmation ka wait kar raha hai.",
+    },
+    (T.QUOTATION_NEEDS_ATTENTION, DEFAULT): {
+        L.EN: "Quotation {quotation_number} for {retailer_name} ({amount}) needs attention: {reason}",
+        L.HI: "{retailer_name} की कोटेशन {quotation_number} ({amount}) पर ध्यान दें: {reason}",
+        L.HINGLISH: "{retailer_name} ki quotation {quotation_number} ({amount}) par dhyan dein: {reason}",
     },
     (T.STOCK_EXCEPTION, DEFAULT): {
         L.EN: "{retailer_name} asked for items that are out of stock. Check the conversation.",

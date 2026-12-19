@@ -98,6 +98,9 @@ class OrderDraft(BaseModel, table=True):
     status: DraftStatus = Field(default=DraftStatus.ACTIVE, index=True)
     decision: DecisionOutcome | None = Field(default=None)
     version: int = Field(default=1)
+    # The retailer asked for a price: once complete, a SalesQuotation is issued
+    # from this draft, and a "yes" accepts that quotation.
+    quote_requested: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
 
     # See services.order_draft_service.DraftLine for the shape.
     lines: list[dict[str, Any]] = Field(default_factory=list, sa_column=_jsonb("'[]'::jsonb"))

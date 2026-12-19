@@ -9,7 +9,7 @@ Lock order (always acquired in this sequence, to avoid deadlocks):
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
@@ -150,8 +150,12 @@ def _subtotal(quantity: Decimal, unit_price: Decimal) -> Decimal:
     return (quantity * unit_price).quantize(MONEY, rounding=ROUND_HALF_UP)
 
 
-def _new_item(session: Session, order: Order, product_id: UUID, quantity: Decimal) -> OrderItem:
-    """Build an item with the price resolved and snapshotted server-side."""
+def _new_item(session: Session, order: Order, product_id: UUID, quantity: Decimal,
+              quoted_price: Decimal | None = None) -> OrderItem:
+    """
+    Build an item with the price resolved and snapshotted server-side.
+    `quoted_price` comes only from a stored quotation, never from a request.
+    """
     product = session.exec(
         select(Product)
         .where(Product.id == product_id, Product.distributor_id == order.distributor_id)
@@ -166,7 +170,9 @@ def _new_item(session: Session, order: Order, product_id: UUID, quantity: Decima
             "PRODUCT_INACTIVE", "Product is inactive", product_id=str(product_id)
         )
 
-    unit_price, _source = get_effective_price(session, order.retailer_id, product)
+    unit_price = quoted_price
+    if unit_price is None:
+        unit_price, _source = get_effective_price(session, order.retailer_id, product)
 
     item = OrderItem(
         order_id=order.id,
@@ -196,6 +202,90 @@ def _request_hash(retailer_id: UUID, notes: str | None, items: Sequence[tuple[UU
 
 # --- creation and editing ---------------------------------------------------
 
+def create_order_in_tx(
+    session: Session,
+    distributor_id: UUID,
+    *,
+    retailer_id: UUID,
+    items: Sequence[tuple[UUID, Decimal]],
+    notes: str | None = None,
+    idempotency_key: str | None = None,
+    actor: Actor = SYSTEM_ACTOR,
+    unit_prices: Mapping[UUID, Decimal] | None = None,
+) -> tuple[Order, bool]:
+    """
+    Core of order creation, in the caller's transaction (nothing is committed
+    here). `unit_prices` are the prices of an accepted quotation; without
+    them the current prices apply.
+    """
+    request_hash = _request_hash(retailer_id, notes, items) if idempotency_key else None
+
+    product_ids = [pid for pid, _ in items]
+    if len(product_ids) != len(set(product_ids)):
+        raise InvalidInputError(
+            "DUPLICATE_PRODUCT", "Each product may appear only once per order"
+        )
+
+    # Serialises order creation per distributor: makes the sequential
+    # order number and the idempotency check race-free.
+    session.exec(
+        select(Distributor.id).where(Distributor.id == distributor_id).with_for_update()
+    ).one()
+
+    if idempotency_key:
+        existing = session.exec(
+            select(Order).where(
+                Order.distributor_id == distributor_id,
+                Order.idempotency_key == idempotency_key,
+            )
+        ).first()
+        if existing:
+            if existing.idempotency_request_hash != request_hash:
+                raise InvalidInputError(
+                    "IDEMPOTENCY_KEY_REUSED",
+                    "This Idempotency-Key was already used for a different request",
+                )
+            return existing, False
+
+    retailer = session.exec(
+        select(Retailer).where(
+            Retailer.id == retailer_id,
+            Retailer.distributor_id == distributor_id,
+        )
+    ).first()
+    if not retailer:
+        raise InvalidInputError("RETAILER_NOT_FOUND", "Retailer not found")
+    if not retailer.is_active:
+        raise InvalidInputError("RETAILER_INACTIVE", "Retailer is inactive")
+
+    # Orders are never deleted, so count + 1 is a gap-free sequence.
+    count = session.exec(
+        select(func.count()).select_from(Order).where(Order.distributor_id == distributor_id)
+    ).one()
+
+    order = Order(
+        distributor_id=distributor_id,
+        retailer_id=retailer.id,
+        order_number=f"ORD-{count + 1:06d}",
+        notes=notes,
+        idempotency_key=idempotency_key,
+        idempotency_request_hash=request_hash,
+    )
+    session.add(order)
+
+    for product_id, quantity in items:
+        _new_item(session, order, product_id, quantity, (unit_prices or {}).get(product_id))
+
+    _recalculate_total(session, order)
+
+    item_facts = [{"product_id": pid, "quantity": qty} for pid, qty in items]
+    audit(session, actor, distributor_id, "order.created", "order", order.id,
+          new_values=_order_facts(order, item_count=len(items)))
+    record_domain_event(session, distributor_id, "order.created", "order", order.id,
+                        _order_facts(order, items=item_facts))
+    return order, True
+
+
 def create_order(
     session: Session,
     distributor_id: UUID,
@@ -211,79 +301,12 @@ def create_order(
     idempotency key, a repeat of the same request returns the original order
     with created=False; reusing the key for a different request is rejected.
     """
-    request_hash = _request_hash(retailer_id, notes, items) if idempotency_key else None
-
-    product_ids = [pid for pid, _ in items]
-    if len(product_ids) != len(set(product_ids)):
-        raise InvalidInputError(
-            "DUPLICATE_PRODUCT", "Each product may appear only once per order"
-        )
-
     try:
         with atomic(session):
-            # Serialises order creation per distributor: makes the sequential
-            # order number and the idempotency check race-free.
-            session.exec(
-                select(Distributor.id)
-                .where(Distributor.id == distributor_id)
-                .with_for_update()
-            ).one()
-
-            if idempotency_key:
-                existing = session.exec(
-                    select(Order).where(
-                        Order.distributor_id == distributor_id,
-                        Order.idempotency_key == idempotency_key,
-                    )
-                ).first()
-                if existing:
-                    if existing.idempotency_request_hash != request_hash:
-                        raise InvalidInputError(
-                            "IDEMPOTENCY_KEY_REUSED",
-                            "This Idempotency-Key was already used for a different request",
-                        )
-                    return existing, False
-
-            retailer = session.exec(
-                select(Retailer).where(
-                    Retailer.id == retailer_id,
-                    Retailer.distributor_id == distributor_id,
-                )
-            ).first()
-            if not retailer:
-                raise InvalidInputError("RETAILER_NOT_FOUND", "Retailer not found")
-            if not retailer.is_active:
-                raise InvalidInputError("RETAILER_INACTIVE", "Retailer is inactive")
-
-            # Orders are never deleted, so count + 1 is a gap-free sequence.
-            count = session.exec(
-                select(func.count()).select_from(Order).where(
-                    Order.distributor_id == distributor_id
-                )
-            ).one()
-
-            order = Order(
-                distributor_id=distributor_id,
-                retailer_id=retailer.id,
-                order_number=f"ORD-{count + 1:06d}",
-                notes=notes,
-                idempotency_key=idempotency_key,
-                idempotency_request_hash=request_hash,
+            order, created = create_order_in_tx(
+                session, distributor_id, retailer_id=retailer_id, items=items, notes=notes,
+                idempotency_key=idempotency_key, actor=actor,
             )
-            session.add(order)
-
-            for product_id, quantity in items:
-                _new_item(session, order, product_id, quantity)
-
-            _recalculate_total(session, order)
-
-            item_facts = [
-                {"product_id": pid, "quantity": qty} for pid, qty in items
-            ]
-            audit(session, actor, distributor_id, "order.created", "order", order.id,
-                  new_values=_order_facts(order, item_count=len(items)))
-            record_domain_event(session, distributor_id, "order.created", "order", order.id,
-                                _order_facts(order, items=item_facts))
     except IntegrityError as exc:
         # Backstop only: the distributor lock above should prevent this.
         if "uq_order_distributor_idempotency_key" in str(exc.orig):
@@ -293,7 +316,7 @@ def create_order(
         raise
 
     session.refresh(order)
-    return order, True
+    return order, created
 
 
 def update_order(session: Session, distributor_id: UUID, order_id: UUID, *, notes: str | None) -> Order:
