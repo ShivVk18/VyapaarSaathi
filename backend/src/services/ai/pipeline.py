@@ -68,7 +68,6 @@ from src.services.ai.quote_request import QuoteReply, classify_reply, is_additio
 from src.services.ai.schemas import (
     HUMAN_INTENTS,
     ORDER_INTENTS,
-    AnalysisSource,
     Intent,
     ItemOperation,
     MessageUnderstanding,

@@ -17,7 +17,7 @@ from src.core.database import atomic
 from src.core.request_context import Actor
 from src.models.approval import Approval, ApprovalStatus
 from src.models.base import utc_now
-from src.models.order import Order, OrderStatus
+from src.models.order import OrderStatus
 from src.models.order_item import OrderItem
 from src.core.permissions import Permission, has_permission
 from src.models.user import User

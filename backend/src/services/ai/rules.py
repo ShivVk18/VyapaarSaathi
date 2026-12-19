@@ -20,7 +20,6 @@ from src.services.ai.lexicon import (
     AFFIRMATIVE,
     AMBIGUOUS_NUMBER_WORDS,
     FILLER_WORDS,
-    MEASURE_UNITS,
     NEGATIVE,
     SHORT_UNIT_WORDS,
     UNIT_WORDS,

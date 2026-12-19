@@ -6,7 +6,6 @@ import pytest
 from sqlmodel import select
 
 from src.core.config import settings
-from src.models.conversation import Conversation
 from src.models.message import Message
 from src.models.webhook_event import WebhookEvent
 from src.webhooks import service as webhook_service

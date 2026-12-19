@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime
-from sqlalchemy.orm import declared_attr
 from sqlmodel import Field, SQLModel
 
 
