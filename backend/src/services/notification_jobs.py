@@ -28,7 +28,6 @@ from uuid import UUID
 
 from sqlmodel import Session, select
 
-from src.core.config import settings as app_settings
 from src.jobs.registry import JobContext, PermanentJobError, default_job_registry
 from src.models.approval import Approval, ApprovalStatus
 from src.models.background_job import BackgroundJob
@@ -39,7 +38,7 @@ from src.models.quotation import SalesQuotation
 from src.models.retailer import Retailer
 from src.notifications import templates
 from src.notifications.templates import TemplateError, format_inr
-from src.services import credit_service, job_service, notification_service
+from src.services import credit_service, job_service, notification_service, quotation_texts
 
 
 NOTIFY = "notification.send"
@@ -231,10 +230,10 @@ class SendNotificationJob:
                       variant=variant, entity_type=entity_type, entity_id=entity_id, job_id=job.id)
         try:
             if audience == NotificationAudience.RETAILER:
-                if notification_type == T.ORDER_CONFIRMED and app_settings.KIPPS_ORDER_CONFIRMED_TEMPLATE:
+                if notification_type == T.ORDER_CONFIRMED:
                     # For providers that send approved templates only: {{1}} retailer name, {{2}} order number.
-                    common.update(template_name=app_settings.KIPPS_ORDER_CONFIRMED_TEMPLATE,
-                                  template_parameters=[context["retailer_name"][:100], context["order_number"]])
+                    common.update(template="ORDER_CONFIRMED", template_parameters=quotation_texts.template_values(
+                        context["retailer_name"][:100], context["order_number"]))
                 notification = notification_service.notify_retailer(
                     session, d, retailer_id=_uuid(p.get("retailer_id"), "retailer_id"), **common)
             else:
@@ -341,7 +340,10 @@ class PaymentReminderJob:
                 session, d, retailer_id=order.retailer_id, notification_type=T.PAYMENT_REMINDER,
                 variant=templates.DUE_SOON if sequence == 0 else templates.OVERDUE, context=context,
                 idempotency_key=job.idempotency_key, entity_type="order", entity_id=order.id, job_id=job.id,
-                respect_quiet_hours=True,
+                respect_quiet_hours=True, template="PAYMENT_REMINDER",
+                template_parameters=quotation_texts.template_values(
+                    _retailer_name(session, d, order.retailer_id)[:100], context["order_number"],
+                    context["amount"], context["due_date"]),
             )
         except TemplateError as exc:
             raise PermanentJobError("TEMPLATE_ERROR", str(exc)) from exc

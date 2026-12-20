@@ -31,11 +31,12 @@ from src.models.background_job import BackgroundJob, JobStatus
 from src.models.base import utc_now
 from src.models.domain_event import DomainEvent
 from src.models.inventory import Inventory
-from src.models.notification import Notification, NotificationType
+from src.models.notification import Notification, NotificationLanguage, NotificationType
 from src.models.order import Order
 from src.models.order_draft import OrderDraft
 from src.models.outbound_delivery import DeliveryStatus, OutboundDelivery
 from src.models.quotation import CrmContact, QuotationFollowUp, SalesInquiry, SalesQuotation
+from src.models.retailer import Retailer
 from src.services import job_service, outbound_message_service, outbox_service, quotation_jobs, whatsapp_channel_service
 from src.webhooks.providers.generic import sign
 from src.webhooks.rate_limit import limiter
@@ -812,6 +813,45 @@ def test_confirming_an_order_sends_its_template_once(client, session, headers, s
     sent = [b for b in bodies if b["template_name"] != "vs_quotation"]
     assert [(b["template_name"], b["to"], b["parameters"]) for b in sent] == ([
         ("vs_order_confirmed", PHONE, {"body_1": "Gupta Kirana", "body_2": order.order_number})] if template else [])
+
+
+@pytest.mark.parametrize("kind", ["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER"])
+def test_template_by_language_falls_back_to_the_one_without(monkeypatch, kind):
+    assert settings.whatsapp_template(kind, "HI") is None
+    monkeypatch.setattr(settings, f"KIPPS_{kind}_TEMPLATE", "base")
+    monkeypatch.setattr(settings, f"KIPPS_{kind}_TEMPLATE_HI", "hindi")
+    assert [settings.whatsapp_template(kind, language.value) for language in NotificationLanguage] == [
+        "hindi" if language == NotificationLanguage.HI else "base" for language in NotificationLanguage]
+
+
+@pytest.mark.parametrize("language, suffix", [("EN", "_en"), ("HI", "_hi"), ("HINGLISH", "_hinglish"), (None, "_hinglish")])
+def test_quotation_followup_and_confirmation_use_the_retailers_language(client, session, headers, shop, wa, monkeypatch,
+                                                                       language, suffix):
+    """No language on the retailer = the distributor's default, Hinglish."""
+    no_quiet_hours(client, headers)
+    for kind in ("QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED"):
+        for lang in ("EN", "HI", "HINGLISH"):
+            monkeypatch.setattr(settings, f"KIPPS_{kind}_TEMPLATE_{lang}", f"{kind}_{lang}".lower())
+    retailer = session.exec(select(Retailer).where(Retailer.distributor_id == shop.did)).one()
+    retailer.preferred_language = NotificationLanguage(language) if language else None
+    session.add(retailer)
+    session.flush()
+    say(client, shop, INQUIRY)
+    drain(session)
+    quotation, = quotes(session, shop)
+    follow_up, = rows(session, QuotationFollowUp, quotation_id=quotation.id)
+    job = session.get(BackgroundJob, follow_up.job_id)
+    job.run_at = utc_now() - timedelta(seconds=1)
+    session.add(job)
+    session.flush()
+    drain(session)
+    say(client, shop, "haan")
+    drain(session)
+    order, = rows(session, Order, distributor_id=shop.did)
+    assert client.post(f"{API}/orders/{order.id}/confirm", headers=headers).status_code == 200
+    drain(session)
+    names = {d.template_name for d in rows(session, OutboundDelivery, distributor_id=shop.did) if d.template_name}
+    assert names == {f"quotation{suffix}", f"followup{suffix}", f"order_confirmed{suffix}"}
 
 
 def test_kipps_without_a_template_is_unsupported_not_sent(client, session, shop, monkeypatch):

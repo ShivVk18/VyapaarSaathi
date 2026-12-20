@@ -31,6 +31,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from src.core.config import WhatsAppTemplate
+from src.core.config import settings as app_settings
 from src.core.database import atomic
 from src.core.request_context import Actor
 from src.jobs.registry import DeferJob, PermanentJobError
@@ -177,6 +179,10 @@ def _business_name(session: Session, distributor_id: UUID) -> str:
     return (distributor.business_name or distributor.name) if distributor else ""
 
 
+def message_language(retailer: Retailer, settings: NotificationSettings) -> NotificationLanguage:
+    return retailer.preferred_language or settings.default_language
+
+
 def notify_retailer(
     session: Session,
     distributor_id: UUID,
@@ -192,12 +198,14 @@ def notify_retailer(
     respect_quiet_hours: bool = False,
     now: datetime | None = None,
     kind: ReplyKind = ReplyKind.NOTIFICATION,
-    template_name: str | None = None,
+    template: WhatsAppTemplate | None = None,
     template_parameters: list[str] | None = None,
 ) -> Notification:
     """
     Queue a WhatsApp notification to a retailer (caller's transaction).
     Context may carry "order_status"; it is rendered as a localised label.
+    `template` is the approved template for providers that send nothing else;
+    the retailer's language decides which one.
     """
     existing = find_by_key(session, distributor_id, idempotency_key)
     if existing is not None:
@@ -209,7 +217,7 @@ def notify_retailer(
     ).first()
     if retailer is None:
         raise PermanentJobError("RETAILER_NOT_FOUND", "retailer does not belong to this distributor")
-    language = retailer.preferred_language or settings.default_language
+    language = message_language(retailer, settings)
 
     def record(status: NotificationStatus, **fields: Any) -> Notification:
         return _store(session, Notification(
@@ -247,7 +255,8 @@ def notify_retailer(
     delivery = outbound_message_service.queue_reply(
         session, conversation, text=text, kind=kind,
         idempotency_key=f"notification:{idempotency_key}"[:200], sender_type=MessageSenderType.SYSTEM,
-        template_name=template_name, template_parameters=template_parameters,
+        template_name=app_settings.whatsapp_template(template, language.value) if template else None,
+        template_parameters=template_parameters,
     )
     return record(N.QUEUED, outbound_delivery_id=delivery.id)
 

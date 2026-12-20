@@ -171,6 +171,8 @@ API reference: https://backend.kipps.ai/api/docs/. Operations used:
 1. In Kipps.AI, connect a WhatsApp number to an agent.
 2. Create two UTILITY templates with the five variables and texts in `src/services/quotation_texts.py`, and wait for approval.
    Optional: a third one with two variables, retailer name and order number, named in `KIPPS_ORDER_CONFIRMED_TEMPLATE`. It is sent when staff confirm an order. `order_confirmed` in Meta's Template library fits.
+   Optional: payment reminders, with four variables (retailer name, order number, amount, due date), named in `KIPPS_PAYMENT_REMINDER_TEMPLATE`.
+   A template has one fixed language. To send each retailer their own message language, create one template per language and name it in the same setting with `_EN`, `_HI` or `_HINGLISH` added, once approved. A language without its own template uses the setting without a suffix.
 3. In `.env` set `KIPPS_API_KEY`, `KIPPS_WHATSAPP_AGENT_UUID`, `KIPPS_QUOTATION_TEMPLATE`, `KIPPS_FOLLOWUP_TEMPLATE`, `CRM_PROVIDER=kipps` and `MESSAGING_PROVIDER=kipps`.
 4. `.venv/bin/python -m src.cli kipps-setup` shows what the workspace lacks; `--apply` creates the missing fields and tags.
 5. Link the agent to its distributor: `.venv/bin/python -m src.cli connect-whatsapp --distributor-id <id> --agent-uuid <agent id>`. `whatsapp-channels` lists the ids. Each distributor can have its own agent (see [docs/onboarding.md](../docs/onboarding.md)).

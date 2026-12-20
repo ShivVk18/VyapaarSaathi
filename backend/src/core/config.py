@@ -6,6 +6,9 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+WhatsAppTemplate = Literal["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER"]
+
+
 class Settings(BaseSettings):
     DATABASE_URL: str
     # Log every SQL statement *with parameters* (password hashes, tokens'
@@ -140,10 +143,27 @@ class Settings(BaseSettings):
     # Names of approved WhatsApp templates (Kipps.AI sends templates only).
     # Without them quotations and follow-ups are marked UNSUPPORTED for staff.
     # Their variables are listed in src/services/quotation_texts.py.
+    # A template has one fixed language: _EN, _HI and _HINGLISH name the
+    # template for retailers with that message language. The name without a
+    # suffix is used for a language that has none. Set approved names only.
     KIPPS_QUOTATION_TEMPLATE: str | None = None
+    KIPPS_QUOTATION_TEMPLATE_EN: str | None = None
+    KIPPS_QUOTATION_TEMPLATE_HI: str | None = None
+    KIPPS_QUOTATION_TEMPLATE_HINGLISH: str | None = None
     KIPPS_FOLLOWUP_TEMPLATE: str | None = None
+    KIPPS_FOLLOWUP_TEMPLATE_EN: str | None = None
+    KIPPS_FOLLOWUP_TEMPLATE_HI: str | None = None
+    KIPPS_FOLLOWUP_TEMPLATE_HINGLISH: str | None = None
     # Two variables: retailer name, order number. Sent when staff confirm an order.
     KIPPS_ORDER_CONFIRMED_TEMPLATE: str | None = None
+    KIPPS_ORDER_CONFIRMED_TEMPLATE_EN: str | None = None
+    KIPPS_ORDER_CONFIRMED_TEMPLATE_HI: str | None = None
+    KIPPS_ORDER_CONFIRMED_TEMPLATE_HINGLISH: str | None = None
+    # Four variables: retailer name, order number, amount, due date. Sent before and after the due date.
+    KIPPS_PAYMENT_REMINDER_TEMPLATE: str | None = None
+    KIPPS_PAYMENT_REMINDER_TEMPLATE_EN: str | None = None
+    KIPPS_PAYMENT_REMINDER_TEMPLATE_HI: str | None = None
+    KIPPS_PAYMENT_REMINDER_TEMPLATE_HINGLISH: str | None = None
     # Which agent belongs to which distributor is stored in whatsapp_channels
     # (python -m src.cli connect-whatsapp). These two settings are one more
     # link, for a distributor and agent that have no row there.
@@ -175,6 +195,11 @@ class Settings(BaseSettings):
     # How long the workers wait for n8n before acting themselves.
     AUTOMATION_SEND_FALLBACK_SECONDS: int = Field(default=120, ge=10, le=3600)
     AUTOMATION_FOLLOWUP_FALLBACK_MINUTES: int = Field(default=10, ge=1, le=24 * 60)
+
+    def whatsapp_template(self, kind: WhatsAppTemplate, language: str) -> str | None:
+        """The template for a NotificationLanguage value, or the one without a language."""
+        base = f"KIPPS_{kind}_TEMPLATE"
+        return getattr(self, f"{base}_{language}") or getattr(self, base) or None
 
     def workflow_runs_for(self, distributor_id: UUID) -> bool:
         return self.AUTOMATION_MODE == "n8n" and self.AUTOMATION_DISTRIBUTOR_ID in (None, distributor_id)

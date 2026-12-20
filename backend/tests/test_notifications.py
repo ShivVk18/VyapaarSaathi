@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlmodel import select
 
+from src.core.config import settings as app_settings
 from src.core.database import atomic
 from src.events.registry import default_registry
 from src.integrations.kipps.adapter import KippsMessagingProvider
@@ -395,6 +396,24 @@ def test_payment_reminders_follow_terms_and_never_touch_the_ledger(client, sessi
     run_jobs(session, now=overdue.run_at + timedelta(minutes=1))
     assert len(notifications(session, did, T.PAYMENT_REMINDER)) == 1
     assert len(jobs(session, did, notification_jobs.PAYMENT_REMINDER)) == 2
+
+
+def test_payment_reminder_carries_the_template_of_the_retailers_language(client, session, headers, world, did, provider,
+                                                                         monkeypatch):
+    monkeypatch.setattr(app_settings, "KIPPS_PAYMENT_REMINDER_TEMPLATE", "reminder")
+    monkeypatch.setattr(app_settings, "KIPPS_PAYMENT_REMINDER_TEMPLATE_HI", "reminder_hi")
+    put_settings(client, headers, payment_terms_days=7, default_language="HI", quiet_hours_start=None,
+                 quiet_hours_end=None)
+    order = confirmed_order(client, headers, world)
+    drain(session)
+    [job] = jobs(session, did, notification_jobs.PAYMENT_REMINDER)
+    run_jobs(session, now=job.run_at + timedelta(minutes=1))
+    [reminder] = notifications(session, did, T.PAYMENT_REMINDER)
+    delivery = session.get(OutboundDelivery, reminder.outbound_delivery_id)
+    due_date = utc_now().astimezone(IST).date() + timedelta(days=7)
+    assert delivery.template_name == "reminder_hi"
+    assert delivery.template_parameters == [
+        world.retailer["name"], order["order_number"], "₹70.00", f"{due_date:%d-%m-%Y}"]
 
 
 def test_no_payment_reminder_for_cancelled_orders(client, session, headers, world, did, provider):

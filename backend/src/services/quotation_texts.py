@@ -4,7 +4,8 @@ the matching WhatsApp templates. All values come from the stored quotation.
 
 Kipps.AI sends approved templates only. Create two UTILITY templates (e.g. in
 Hinglish) with these positional variables and put their names in
-KIPPS_QUOTATION_TEMPLATE / KIPPS_FOLLOWUP_TEMPLATE. Both take the same five:
+KIPPS_QUOTATION_TEMPLATE / KIPPS_FOLLOWUP_TEMPLATE (add _EN, _HI or _HINGLISH
+for one language). Both take the same five:
 
     {{1}} retailer name      {{2}} quotation number    {{3}} items, on one line
     {{4}} total              {{5}} valid until
@@ -77,7 +78,10 @@ def items_line(items: Sequence[SalesQuotationItem]) -> str:
 
 def template_parameters(quotation: SalesQuotation, items: Sequence[SalesQuotationItem], retailer_name: str,
                         tz: ZoneInfo) -> list[str]:
-    values = [retailer_name[:100], quotation.quotation_number, items_line(items), money(quotation.total_amount),
-              valid_until_text(quotation.valid_until, tz)]
-    # WhatsApp rejects template values with newlines, tabs or long runs of spaces.
+    return template_values(retailer_name[:100], quotation.quotation_number, items_line(items),
+                           money(quotation.total_amount), valid_until_text(quotation.valid_until, tz))
+
+
+def template_values(*values: str) -> list[str]:
+    """WhatsApp rejects template values with newlines, tabs or long runs of spaces."""
     return [re.sub(r"\s+", " ", value).strip() or "-" for value in values]

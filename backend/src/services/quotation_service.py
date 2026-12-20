@@ -342,9 +342,12 @@ def _in_flight(session: Session, quotation: SalesQuotation) -> bool:
 def queue_in_tx(session: Session, quotation: SalesQuotation, conversation: Conversation, *, text: str,
                 idempotency_key: str, sender_type: MessageSenderType) -> OutboundDelivery | None:
     """Queue the quotation through the messaging provider. It becomes SENT once the provider accepts it."""
+    language = notification_service.message_language(
+        session.get(Retailer, quotation.retailer_id),
+        notification_service.get_settings(session, quotation.distributor_id))
     delivery = outbound_message_service.queue_reply(
         session, conversation, text=text, kind=ReplyKind.QUOTATION, idempotency_key=idempotency_key,
-        sender_type=sender_type, template_name=settings.KIPPS_QUOTATION_TEMPLATE,
+        sender_type=sender_type, template_name=settings.whatsapp_template("QUOTATION", language.value),
         template_parameters=template_parameters(session, quotation))
     if delivery is not None:
         quotation.outbound_delivery_id, quotation.status_reason = delivery.id, None

@@ -149,7 +149,7 @@ def send_follow_up(session: Session, distributor_id: UUID, quotation_id: UUID) -
                      "valid_until": quotation_service.valid_until_text(session, quotation)},
             idempotency_key=follow_up_key(quotation.id), entity_type="quotation", entity_id=quotation.id, job_id=follow_up.job_id,
             respect_quiet_hours=True, kind=ReplyKind.QUOTATION_FOLLOWUP,
-            template_name=settings.KIPPS_FOLLOWUP_TEMPLATE,
+            template="FOLLOWUP",
             template_parameters=quotation_service.template_parameters(session, quotation))
         if notification.status == NotificationStatus.SKIPPED:
             reason = notification.skip_reason

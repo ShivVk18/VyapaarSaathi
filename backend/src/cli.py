@@ -78,9 +78,11 @@ def _kipps_setup(apply: bool) -> None:
     except ProviderError as exc:
         sys.exit(f"{exc.code}: {exc.message}")
     agent = settings.KIPPS_WHATSAPP_AGENT_UUID
-    for label, name, expected in (("KIPPS_QUOTATION_TEMPLATE", settings.KIPPS_QUOTATION_TEMPLATE, 5),
-                                  ("KIPPS_FOLLOWUP_TEMPLATE", settings.KIPPS_FOLLOWUP_TEMPLATE, 5),
-                                  ("KIPPS_ORDER_CONFIRMED_TEMPLATE", settings.KIPPS_ORDER_CONFIRMED_TEMPLATE, 2)):
+    templates = {f"KIPPS_{kind}_TEMPLATE{suffix}": expected
+                 for kind, expected in (("QUOTATION", 5), ("FOLLOWUP", 5), ("ORDER_CONFIRMED", 2), ("PAYMENT_REMINDER", 4))
+                 for suffix in ("", "_EN", "_HI", "_HINGLISH")}
+    for label, expected in templates.items():
+        name = getattr(settings, label)
         if not name:
             print(f"{label}: NOT SET")
             continue
