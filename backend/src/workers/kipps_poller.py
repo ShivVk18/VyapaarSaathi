@@ -8,8 +8,12 @@ messages that could not be processed.
     .venv/bin/python -m src.workers.kipps_poller          # run until SIGINT/SIGTERM
     .venv/bin/python -m src.workers.kipps_poller --once   # one check, then exit
 
-Settings (env): KIPPS_POLL_DISTRIBUTOR_ID (required), KIPPS_API_KEY,
-KIPPS_WHATSAPP_AGENT_UUID, KIPPS_POLL_INTERVAL_SECONDS, KIPPS_POLL_MAX_AGE_MINUTES.
+Every connected WhatsApp channel is read (services.whatsapp_channel_service),
+and a message belongs to the distributor of the agent it was read from. New
+channels are picked up without a restart.
+
+Settings (env): KIPPS_API_KEY (required), KIPPS_POLL_INTERVAL_SECONDS,
+KIPPS_POLL_MAX_AGE_MINUTES.
 """
 
 import argparse
@@ -29,7 +33,7 @@ from src.core.database import session_scope
 from src.integrations.kipps.client import KippsClient
 from src.integrations.kipps.inbound import PollResult, poll_once
 from src.integrations.messaging import ProviderError
-from src.models.distributor import Distributor
+from src.services import whatsapp_channel_service
 
 logger = logging.getLogger("kipps-poller")
 
@@ -37,7 +41,9 @@ MAX_BACKOFF_SECONDS = 300.0
 
 
 class KippsPoller:
-    def __init__(self, client: KippsClient, *, distributor_id: UUID, agent_uuid: UUID,
+    """Reads every connected channel, or only the given one."""
+
+    def __init__(self, client: KippsClient, *, distributor_id: UUID | None = None, agent_uuid: UUID | None = None,
                  session_factory: Callable[[], AbstractContextManager[Session]] = session_scope) -> None:
         self.client = client
         self.distributor_id = distributor_id
@@ -47,12 +53,30 @@ class KippsPoller:
         self._stop = threading.Event()
 
     def run_once(self) -> PollResult:
-        result = poll_once(self.session_factory, self.client, distributor_id=self.distributor_id,
-                           agent_uuid=self.agent_uuid)
+        total, error = PollResult(), None
+        for distributor_id, agent_uuid in self._channels():
+            try:
+                result = poll_once(self.session_factory, self.client, distributor_id=distributor_id,
+                                   agent_uuid=agent_uuid)
+            except ProviderError as exc:  # one distributor's agent must not hold up the others
+                logger.warning("Channel of distributor %s could not be read: %s", distributor_id, exc.code)
+                error = error or exc
+                continue
+            for name, value in vars(result).items():
+                setattr(total, name, getattr(total, name) + value)
+        result = total
         if result.accepted or result.ignored or result.failed:
             logger.info("Kipps messages: %d accepted, %d ignored, %d failed",
                         result.accepted, result.ignored, result.failed)
+        if error is not None:
+            raise error
         return result
+
+    def _channels(self) -> list[tuple[UUID, UUID]]:
+        if self.distributor_id is not None and self.agent_uuid is not None:
+            return [(self.distributor_id, self.agent_uuid)]
+        with self.session_factory() as session:
+            return whatsapp_channel_service.connected(session)
 
     def step(self) -> float:
         """One check that never raises. Returns the seconds to wait before the next."""
@@ -87,16 +111,10 @@ def main() -> None:
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per check otherwise
 
-    distributor_id = settings.KIPPS_POLL_DISTRIBUTOR_ID
-    if distributor_id is None:
-        sys.exit("KIPPS_POLL_DISTRIBUTOR_ID is not set: polling is off")
-    with session_scope() as session:
-        distributor = session.get(Distributor, distributor_id)
-        if distributor is None or not distributor.is_active:
-            sys.exit("KIPPS_POLL_DISTRIBUTOR_ID is not an active distributor")
-
+    if not settings.KIPPS_API_KEY or not settings.KIPPS_API_KEY.get_secret_value():
+        sys.exit("KIPPS_API_KEY is not set: polling is off")
     client = KippsClient.from_settings()
-    poller = KippsPoller(client, distributor_id=distributor_id, agent_uuid=UUID(settings.KIPPS_WHATSAPP_AGENT_UUID))
+    poller = KippsPoller(client)
     try:
         if args.once:
             try:

@@ -26,6 +26,10 @@ class ConflictError(ServiceError):
     """The request conflicts with current state, e.g. insufficient stock (409)."""
 
 
+class UpstreamError(ServiceError):
+    """An external service we called for this request failed (502)."""
+
+
 class PermissionDeniedError(ServiceError):
     """The user is not allowed to perform this action (403)."""
 

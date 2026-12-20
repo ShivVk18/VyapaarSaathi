@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     JWT_ISSUER: str = "vyapaarsaathi-api"
     JWT_AUDIENCE: str = "vyapaarsaathi-dashboard"
 
+    # Public sign-up (POST /auth/register). Off: distributors are created with the CLI.
+    REGISTRATION_ENABLED: bool = True
+    # Sign-in attempts per client address and e-mail, per minute (in-process limiter).
+    AUTH_RATE_LIMIT_PER_MINUTE: int = Field(default=10, ge=1)
+
     # Shared secret for the provider-neutral "generic" webhook. Unset means
     # the endpoint refuses every request (fails closed).
     GENERIC_WEBHOOK_SECRET: str | None = None
@@ -129,7 +134,7 @@ class Settings(BaseSettings):
     # header "Authorization: Api-Key <key>".
     KIPPS_API_BASE_URL: str = "https://backend.kipps.ai"
     KIPPS_API_KEY: SecretStr | None = None
-    # Optional `agent_uuid` of the WhatsApp agent used for template sends.
+    # `agent_uuid` of KIPPS_POLL_DISTRIBUTOR_ID's WhatsApp agent; also used by kipps-setup.
     KIPPS_WHATSAPP_AGENT_UUID: str | None = None
     KIPPS_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
     # Names of approved WhatsApp templates (Kipps.AI sends templates only).
@@ -137,8 +142,11 @@ class Settings(BaseSettings):
     # Their variables are listed in src/services/quotation_texts.py.
     KIPPS_QUOTATION_TEMPLATE: str | None = None
     KIPPS_FOLLOWUP_TEMPLATE: str | None = None
-    # Incoming WhatsApp messages, read by src.workers.kipps_poller. Off until
-    # this names the distributor that owns the agent's WhatsApp number.
+    # Two variables: retailer name, order number. Sent when staff confirm an order.
+    KIPPS_ORDER_CONFIRMED_TEMPLATE: str | None = None
+    # Which agent belongs to which distributor is stored in whatsapp_channels
+    # (python -m src.cli connect-whatsapp). These two settings are one more
+    # link, for a distributor and agent that have no row there.
     KIPPS_POLL_DISTRIBUTOR_ID: UUID | None = None
     KIPPS_POLL_INTERVAL_SECONDS: float = Field(default=5.0, ge=2, le=300)
     # Older messages (first start, long downtime) are recorded, not acted on.
@@ -151,7 +159,27 @@ class Settings(BaseSettings):
     QUOTATION_FOLLOWUP_ENABLED: bool = True
     QUOTATION_FOLLOWUP_DELAY_MINUTES: int = Field(default=120, ge=1, le=60 * 24 * 30)
 
-    @field_validator("KIPPS_POLL_DISTRIBUTOR_ID", mode="before")
+    # --- n8n workflow (docs/n8n-integration-plan.md) ------------------------------
+    # "backend": quotations and follow-ups are sent by the workers.
+    # "n8n": an n8n workflow asks for each step through /api/v1/automation, for
+    # every distributor, or only for AUTOMATION_DISTRIBUTOR_ID if that is set.
+    # The workers step in if it does not.
+    AUTOMATION_MODE: Literal["backend", "n8n"] = "backend"
+    AUTOMATION_DISTRIBUTOR_ID: UUID | None = None
+    # n8n -> backend: header X-Automation-Key. Opens only /api/v1/automation.
+    AUTOMATION_SERVICE_KEY: SecretStr | None = None
+    # backend -> n8n: the Webhook node's URL and Header Auth value.
+    N8N_WEBHOOK_URL: str | None = None
+    N8N_WEBHOOK_SECRET: SecretStr | None = None
+    N8N_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
+    # How long the workers wait for n8n before acting themselves.
+    AUTOMATION_SEND_FALLBACK_SECONDS: int = Field(default=120, ge=10, le=3600)
+    AUTOMATION_FOLLOWUP_FALLBACK_MINUTES: int = Field(default=10, ge=1, le=24 * 60)
+
+    def workflow_runs_for(self, distributor_id: UUID) -> bool:
+        return self.AUTOMATION_MODE == "n8n" and self.AUTOMATION_DISTRIBUTOR_ID in (None, distributor_id)
+
+    @field_validator("KIPPS_POLL_DISTRIBUTOR_ID", "AUTOMATION_DISTRIBUTOR_ID", mode="before")
     @classmethod
     def _blank_is_unset(cls, value):
         return None if value == "" else value
@@ -164,6 +192,18 @@ class Settings(BaseSettings):
             raise ValueError("CRM_PROVIDER=kipps requires KIPPS_API_KEY")
         if self.KIPPS_POLL_DISTRIBUTOR_ID and not (self.KIPPS_API_KEY and self.KIPPS_WHATSAPP_AGENT_UUID):
             raise ValueError("KIPPS_POLL_DISTRIBUTOR_ID requires KIPPS_API_KEY and KIPPS_WHATSAPP_AGENT_UUID")
+        return self
+
+    @model_validator(mode="after")
+    def _automation_configured(self) -> "Settings":
+        if self.AUTOMATION_MODE != "n8n":
+            return self
+        if not (self.N8N_WEBHOOK_URL or "").startswith(("http://", "https://")):
+            raise ValueError("AUTOMATION_MODE=n8n requires N8N_WEBHOOK_URL (http or https)")
+        for name in ("AUTOMATION_SERVICE_KEY", "N8N_WEBHOOK_SECRET"):
+            secret = getattr(self, name)
+            if secret is None or len(secret.get_secret_value()) < 32:
+                raise ValueError(f"AUTOMATION_MODE=n8n requires {name} with at least 32 characters")
         return self
 
     @model_validator(mode="after")

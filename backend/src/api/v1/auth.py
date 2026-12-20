@@ -1,11 +1,12 @@
 """
-Dashboard authentication. There is no public registration: distributors and
-their first owner are created with the operator CLI (python -m src.cli).
+Dashboard authentication and sign-up. Operators can also create distributors
+and users with the CLI (python -m src.cli).
 """
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlmodel import Session
 
+from src.core.config import settings
 from src.core.database import get_session
 from src.core.permissions import permissions_for
 from src.core.security import get_current_active_user
@@ -16,11 +17,14 @@ from src.schemas.auth import (
     LoginRequest,
     LogoutRequest,
     RefreshRequest,
+    RegisterRequest,
     TokenResponse,
     UserProfile,
 )
-from src.services import auth_service
+from src.services import auth_service, onboarding_service
 from src.services.auth_service import TokenPair
+from src.services.exceptions import NotFoundError
+from src.webhooks.rate_limit import limiter
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -41,12 +45,36 @@ def _response(pair: TokenPair, response: Response) -> TokenResponse:
     )
 
 
+def _limit(request: Request, action: str, who: str, per_minute: int) -> None:
+    client = request.client.host if request.client else "unknown"
+    if not limiter.allow(f"auth:{action}:{client}:{who}", per_minute):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail={"code": "RATE_LIMITED", "message": "Too many attempts. Try again in a minute."},
+                            headers={"Retry-After": "60"})
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, responses={
+    409: {"description": "EMAIL_TAKEN or PHONE_TAKEN"}, 422: {"description": "Invalid input or WEAK_PASSWORD"},
+    429: {"description": "Too many attempts"}})
+def register(body: RegisterRequest, request: Request, response: Response, session: Session = Depends(get_session)):
+    """Create a distributor with its owner and sign the owner in. E-mail and phone are not verified."""
+    if not settings.REGISTRATION_ENABLED:
+        raise NotFoundError("REGISTRATION_DISABLED", "Sign-up is not open")
+    # The dashboard server is one client address for all its visitors.
+    _limit(request, "register", "", settings.AUTH_RATE_LIMIT_PER_MINUTE * 3)
+    _, owner = onboarding_service.register_distributor(
+        session, owner_name=body.name, business_name=body.business_name, email=body.email, phone=body.phone,
+        password=body.password.get_secret_value())
+    return _response(auth_service.start_session(session, owner, device_info=body.device_info), response)
+
+
 @router.post("/login", response_model=TokenResponse, responses=UNAUTHORIZED)
-def login(body: LoginRequest, response: Response, session: Session = Depends(get_session)):
+def login(body: LoginRequest, request: Request, response: Response, session: Session = Depends(get_session)):
     """
     401 INVALID_CREDENTIALS for any failure: unknown e-mail, wrong password,
     inactive user or inactive distributor.
     """
+    _limit(request, "login", body.email.strip().lower(), settings.AUTH_RATE_LIMIT_PER_MINUTE)
     pair = auth_service.login(
         session,
         distributor_id=body.distributor_id,

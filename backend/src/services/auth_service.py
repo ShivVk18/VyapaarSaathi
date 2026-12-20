@@ -40,7 +40,7 @@ from src.models.distributor import Distributor
 from src.models.refresh_session import RefreshSession, RevocationReason
 from src.models.user import User
 from src.services.audit_service import audit
-from src.services.exceptions import AuthenticationError, InvalidInputError
+from src.services.exceptions import AuthenticationError, ConflictError, InvalidInputError
 
 
 logger = logging.getLogger(__name__)
@@ -155,14 +155,46 @@ def authenticate(session: Session, distributor_id: UUID, email: str, password: s
     return user
 
 
+def _authenticate_by_email(session: Session, email: str, password: str) -> User:
+    """
+    Sign-in without naming the distributor. One e-mail may have accounts at
+    several distributors; only those whose password matches count, so nothing
+    is revealed to someone without the password.
+    """
+    candidates = session.exec(
+        select(User).where(func.lower(User.email) == email.strip().lower()).order_by(User.created_at).limit(10)
+    ).all()
+    if not candidates:
+        dummy_verify(password)
+        raise INVALID_CREDENTIALS
+    matches = []
+    for user in candidates:
+        valid, new_hash = verify_and_maybe_rehash(password, user.password_hash)
+        distributor = _active_distributor(session, user.distributor_id)
+        if valid and user.is_active and distributor is not None:
+            matches.append((user, distributor, new_hash))
+    if not matches:
+        raise INVALID_CREDENTIALS
+    if len(matches) > 1:
+        raise ConflictError(
+            "ACCOUNT_CHOICE_REQUIRED", "This e-mail has accounts at several businesses. Choose one.",
+            accounts=[{"distributor_id": str(d.id), "business_name": d.business_name} for _, d, _ in matches])
+    user, _, new_hash = matches[0]
+    if new_hash:
+        user.password_hash = new_hash
+        session.add(user)
+    return user
+
+
 def login(
-    session: Session, *, distributor_id: UUID, email: str, password: str, device_info: str | None
+    session: Session, *, distributor_id: UUID | None = None, email: str, password: str, device_info: str | None
 ) -> TokenPair:
     try:
-        user = authenticate(session, distributor_id, email, password)
-    except AuthenticationError:
+        user = (authenticate(session, distributor_id, email, password) if distributor_id
+                else _authenticate_by_email(session, email, password))
+    except (AuthenticationError, ConflictError) as exc:
         session.rollback()
-        logger.info("Failed login for distributor %s", distributor_id)
+        logger.info("Failed login (%s) for distributor %s", exc.code, distributor_id or "not given")
         raise
 
     return start_session(session, user, device_info=device_info)

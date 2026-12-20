@@ -1,4 +1,4 @@
-from src.models.distributor import Distributor
+from src.models.distributor import Distributor, OnboardingStatus, OnboardingStep
 from src.models.user import User, UserRole
 from src.models.retailer import Retailer
 from src.models.category import Category
@@ -24,6 +24,7 @@ from src.models.message import (
     MessageSenderType,
     MessageType,
 )
+from src.models.whatsapp_channel import ChannelStatus, WhatsAppChannel
 from src.models.webhook_event import WebhookEvent, WebhookEventStatus
 from src.models.audit_log import ActorType, AuditLog
 from src.models.domain_event import DomainEvent
@@ -61,6 +62,10 @@ from src.models.ai_analysis import AIMessageAnalysis, AnalysisStatus, EngineActi
 
 __all__ = [
     "Distributor",
+    "OnboardingStatus",
+    "OnboardingStep",
+    "ChannelStatus",
+    "WhatsAppChannel",
     "User",
     "UserRole",
     "Retailer",

@@ -28,6 +28,7 @@ from uuid import UUID
 
 from sqlmodel import Session, select
 
+from src.core.config import settings as app_settings
 from src.jobs.registry import JobContext, PermanentJobError, default_job_registry
 from src.models.approval import Approval, ApprovalStatus
 from src.models.background_job import BackgroundJob
@@ -230,6 +231,10 @@ class SendNotificationJob:
                       variant=variant, entity_type=entity_type, entity_id=entity_id, job_id=job.id)
         try:
             if audience == NotificationAudience.RETAILER:
+                if notification_type == T.ORDER_CONFIRMED and app_settings.KIPPS_ORDER_CONFIRMED_TEMPLATE:
+                    # For providers that send approved templates only: {{1}} retailer name, {{2}} order number.
+                    common.update(template_name=app_settings.KIPPS_ORDER_CONFIRMED_TEMPLATE,
+                                  template_parameters=[context["retailer_name"][:100], context["order_number"]])
                 notification = notification_service.notify_retailer(
                     session, d, retailer_id=_uuid(p.get("retailer_id"), "retailer_id"), **common)
             else:

@@ -1,5 +1,5 @@
 """
-Operator CLI for onboarding (there is no public registration endpoint).
+Operator CLI.
 
     .venv/bin/python -m src.cli create-distributor --name "Sharma Traders" \\
         --business-name "Sharma Traders Pvt Ltd" --phone +919800000000 \\
@@ -10,6 +10,10 @@ Operator CLI for onboarding (there is no public registration endpoint).
 
     .venv/bin/python -m src.cli kipps-setup            # show what the Kipps.AI workspace lacks
     .venv/bin/python -m src.cli kipps-setup --apply    # create the missing custom fields and tags
+
+    .venv/bin/python -m src.cli whatsapp-channels      # who is connected, who is waiting
+    .venv/bin/python -m src.cli connect-whatsapp --distributor-id <uuid> --agent-uuid <uuid>
+    .venv/bin/python -m src.cli disconnect-whatsapp --distributor-id <uuid>
 
     .venv/bin/python -m src.cli simulate-inbound --distributor-id <uuid> \\
         --from +919811111111 --text "10 peti Coke ka rate batao"
@@ -74,16 +78,49 @@ def _kipps_setup(apply: bool) -> None:
     except ProviderError as exc:
         sys.exit(f"{exc.code}: {exc.message}")
     agent = settings.KIPPS_WHATSAPP_AGENT_UUID
-    for label, name in (("KIPPS_QUOTATION_TEMPLATE", settings.KIPPS_QUOTATION_TEMPLATE),
-                        ("KIPPS_FOLLOWUP_TEMPLATE", settings.KIPPS_FOLLOWUP_TEMPLATE)):
+    for label, name, expected in (("KIPPS_QUOTATION_TEMPLATE", settings.KIPPS_QUOTATION_TEMPLATE, 5),
+                                  ("KIPPS_FOLLOWUP_TEMPLATE", settings.KIPPS_FOLLOWUP_TEMPLATE, 5),
+                                  ("KIPPS_ORDER_CONFIRMED_TEMPLATE", settings.KIPPS_ORDER_CONFIRMED_TEMPLATE, 2)):
         if not name:
             print(f"{label}: NOT SET")
             continue
         try:
             count = len(client.template_fields(name, agent))
-            print(f"{label}={name}: {count} variables" + ("" if count == 5 else " (EXPECTED 5)"))
+            print(f"{label}={name}: {count} variables" + ("" if count == expected else f" (EXPECTED {expected})"))
         except ProviderError as exc:
             print(f"{label}={name}: {exc.code}: {exc.message}")
+
+
+def _connect_whatsapp(distributor_id: UUID, agent_uuid: UUID, phone: str | None) -> None:
+    """Link an agent to a distributor, after checking that it exists in our Kipps.AI workspace (read-only)."""
+    from src.integrations.kipps.client import KippsClient
+    from src.integrations.messaging import ProviderError
+    from src.services import whatsapp_channel_service
+
+    client = KippsClient.from_settings()
+    try:
+        if agent_uuid not in {a.id for a in client.list_whatsapp_agents()}:
+            sys.exit("This Kipps.AI workspace has no WhatsApp agent with that id")
+    except ProviderError as exc:
+        sys.exit(f"{exc.code}: {exc.message}")
+    finally:
+        client.close()
+    with session_scope() as session:
+        whatsapp_channel_service.connect(session, distributor_id, agent_uuid, phone=phone)
+    print("connected")
+
+
+def _list_channels() -> None:
+    from sqlmodel import select
+
+    from src.models.distributor import Distributor
+    from src.services import whatsapp_channel_service
+
+    with session_scope() as session:
+        for d in session.exec(select(Distributor).order_by(Distributor.created_at)).all():
+            channel = whatsapp_channel_service.view(session, d.id)
+            agent = whatsapp_channel_service.agent_of(session, d.id)
+            print(f"{d.id}  {channel.status:<13}  agent={agent or '-'}  number={channel.phone or '-'}  {d.business_name}")
 
 
 def _simulate_inbound(distributor_id: UUID, phone: str, text: str, base_url: str) -> None:
@@ -123,6 +160,14 @@ def main(argv: list[str] | None = None) -> None:
     k = sub.add_parser("kipps-setup", help="check (or create) the Kipps CMS fields and tags the workflow uses")
     k.add_argument("--apply", action="store_true", help="create what is missing in the workspace")
 
+    sub.add_parser("whatsapp-channels", help="list every distributor's WhatsApp connection")
+    c = sub.add_parser("connect-whatsapp", help="link a Kipps.AI WhatsApp agent to a distributor")
+    c.add_argument("--distributor-id", required=True, type=UUID)
+    c.add_argument("--agent-uuid", required=True, type=UUID)
+    c.add_argument("--phone", help="the agent's WhatsApp number (default: as requested by the distributor)")
+    x = sub.add_parser("disconnect-whatsapp", help="stop receiving and sending for a distributor")
+    x.add_argument("--distributor-id", required=True, type=UUID)
+
     i = sub.add_parser("simulate-inbound", help="post a signed inbound message to a running API (demo, development)")
     i.add_argument("--distributor-id", required=True, type=UUID)
     i.add_argument("--from", dest="phone", required=True)
@@ -134,8 +179,18 @@ def main(argv: list[str] | None = None) -> None:
         return _kipps_setup(args.apply)
     if args.command == "simulate-inbound":
         return _simulate_inbound(args.distributor_id, args.phone, args.text, args.base_url.rstrip("/"))
-    password = _password()
     try:
+        if args.command == "whatsapp-channels":
+            return _list_channels()
+        if args.command == "connect-whatsapp":
+            return _connect_whatsapp(args.distributor_id, args.agent_uuid, args.phone)
+        if args.command == "disconnect-whatsapp":
+            from src.core.request_context import SYSTEM_ACTOR
+            from src.services import whatsapp_channel_service
+            with session_scope() as session:
+                whatsapp_channel_service.disconnect(session, args.distributor_id, actor=SYSTEM_ACTOR)
+            return print("disconnected")
+        password = _password()
         with session_scope() as session:
             if args.command == "create-distributor":
                 distributor, owner = onboarding_service.create_distributor_with_owner(

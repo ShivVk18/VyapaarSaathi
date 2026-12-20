@@ -1,0 +1,546 @@
+{
+  "id": "vyapaarQuotation",
+  "name": "VyapaarSaathi: SAVE, ACTION, FOLLOW-UP",
+  "nodes": [
+    {
+      "id": "vs-01",
+      "name": "Quotation ready",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "quotation-ready",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "b7a1c2de-5f04-4c53-9a53-7d0f1e6a9001",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vyapaarTrigger01",
+          "name": "VyapaarSaathi trigger secret"
+        }
+      }
+    },
+    {
+      "id": "vs-02",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "api",
+              "name": "api",
+              "type": "string",
+              "value": "http://host.docker.internal:8001/api/v1/automation"
+            },
+            {
+              "id": "qid",
+              "name": "quotation_id",
+              "type": "string",
+              "value": "={{ $json.body.quotation_id }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "vs-03",
+      "name": "SAVE: Kipps CMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.api }}/quotations/{{ $('Settings').first().json.quotation_id }}/save",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vyapaarApiKey001",
+          "name": "VyapaarSaathi API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "notes": "Contact, inquiry and quotation go to the Kipps CMS. If it fails the quotation is still sent.",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "vs-04",
+      "name": "ACTION: Send quotation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.api }}/quotations/{{ $('Settings').first().json.quotation_id }}/send",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vyapaarApiKey001",
+          "name": "VyapaarSaathi API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "The backend has checked stock and price. It sends the quotation on WhatsApp once, however often this runs."
+    },
+    {
+      "id": "vs-05",
+      "name": "Sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "q",
+              "leftValue": "={{ $json.result }}",
+              "rightValue": "QUEUED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "a",
+              "leftValue": "={{ $json.result }}",
+              "rightValue": "ALREADY_QUEUED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "vs-06",
+      "name": "Wait for the retailer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1280,
+        0
+      ],
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ $json.check_again_at }}"
+      },
+      "webhookId": "b7a1c2de-5f04-4c53-9a53-7d0f1e6a9002"
+    },
+    {
+      "id": "vs-07",
+      "name": "Has the retailer answered?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Settings').first().json.api }}/quotations/{{ $('Settings').first().json.quotation_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vyapaarApiKey001",
+          "name": "VyapaarSaathi API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "The backend answers WAIT, FOLLOW_UP or DONE."
+    },
+    {
+      "id": "vs-08",
+      "name": "What next?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1720,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "w",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "WAIT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "WAIT"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "f",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "FOLLOW_UP",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "FOLLOW_UP"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "d",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "DONE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "DONE"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "vs-09",
+      "name": "FOLLOW-UP: Send reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1960,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.api }}/quotations/{{ $('Settings').first().json.quotation_id }}/follow-up",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vyapaarApiKey001",
+          "name": "VyapaarSaathi API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "One reminder at most. The backend checks opt-out, quiet hours and whether staff took over."
+    },
+    {
+      "id": "vs-10",
+      "name": "Deferred?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2180,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "x",
+              "leftValue": "={{ $json.result }}",
+              "rightValue": "DEFERRED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "vs-11",
+      "name": "Note 11",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -220
+      ],
+      "parameters": {
+        "content": "## Start\nThe VyapaarSaathi backend read the WhatsApp message, checked stock and price, and made a quotation.",
+        "width": 460,
+        "height": 420,
+        "color": 7
+      }
+    },
+    {
+      "id": "vs-12",
+      "name": "Note 12",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        440,
+        -220
+      ],
+      "parameters": {
+        "content": "## 1. SAVE\nInquiry goes to the Kipps CMS",
+        "width": 240,
+        "height": 420,
+        "color": 4
+      }
+    },
+    {
+      "id": "vs-13",
+      "name": "Note 13",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -220
+      ],
+      "parameters": {
+        "content": "## 2. ACTION\nQuotation goes out on WhatsApp",
+        "width": 440,
+        "height": 420,
+        "color": 5
+      }
+    },
+    {
+      "id": "vs-14",
+      "name": "Note 14",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        -220
+      ],
+      "parameters": {
+        "content": "## 3. FOLLOW-UP\nWait, check for an answer, and send one reminder if there is none",
+        "width": 1180,
+        "height": 420,
+        "color": 6
+      }
+    }
+  ],
+  "connections": {
+    "Quotation ready": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "SAVE: Kipps CMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SAVE: Kipps CMS": {
+      "main": [
+        [
+          {
+            "node": "ACTION: Send quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ACTION: Send quotation": {
+      "main": [
+        [
+          {
+            "node": "Sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sent?": {
+      "main": [
+        [
+          {
+            "node": "Wait for the retailer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for the retailer": {
+      "main": [
+        [
+          {
+            "node": "Has the retailer answered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has the retailer answered?": {
+      "main": [
+        [
+          {
+            "node": "What next?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What next?": {
+      "main": [
+        [
+          {
+            "node": "Wait for the retailer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FOLLOW-UP: Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FOLLOW-UP: Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Deferred?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deferred?": {
+      "main": [
+        [
+          {
+            "node": "Wait for the retailer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "vyapaarErrors0001",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}

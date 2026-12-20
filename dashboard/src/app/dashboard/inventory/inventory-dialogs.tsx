@@ -23,6 +23,7 @@ import { quantity } from "@/lib/validation"
 
 const invalidateStock = (qc: ReturnType<typeof useQueryClient>) => {
   qc.invalidateQueries({ queryKey: qk.inventory })
+  qc.invalidateQueries({ queryKey: qk.onboarding })
   qc.invalidateQueries({ queryKey: ["analytics"] })
 }
 

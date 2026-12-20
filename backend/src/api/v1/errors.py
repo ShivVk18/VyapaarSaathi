@@ -10,6 +10,7 @@ from src.services.exceptions import (
     NotFoundError,
     PermissionDeniedError,
     ServiceError,
+    UpstreamError,
 )
 
 
@@ -38,6 +39,7 @@ SERVICE_ERROR_STATUS: dict[type[ServiceError], int] = {
     ConflictError: status.HTTP_409_CONFLICT,
     PermissionDeniedError: status.HTTP_403_FORBIDDEN,
     AuthenticationError: status.HTTP_401_UNAUTHORIZED,
+    UpstreamError: status.HTTP_502_BAD_GATEWAY,
 }
 
 

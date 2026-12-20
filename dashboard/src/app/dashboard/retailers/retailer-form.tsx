@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { z } from "zod"
 
 import { Field, fieldA11y, FormDialog } from "@/components/common/form-dialog"
-import { PERM, useCan } from "@/components/shell/session"
+import { PERM, useCan, useDistributor } from "@/components/shell/session"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -36,17 +36,21 @@ export function RetailerFormDialog({
   open,
   onOpenChange,
   retailer,
+  initialPhone,
   onSaved,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   retailer?: Retailer | null
+  initialPhone?: string
   onSaved?: (r: Retailer) => void
 }) {
   const qc = useQueryClient()
   const can = useCan()
   const canCredit = can(PERM.retailersCredit)
   const editing = !!retailer
+  const distributor = useDistributor()
+  const defaultLimit = String(Number(distributor.data?.default_credit_limit ?? 0))
 
   const form = useForm<Input_, unknown, Output>({
     resolver: zodResolver(schema),
@@ -54,8 +58,8 @@ export function RetailerFormDialog({
   })
 
   useEffect(() => {
-    if (open) form.reset(retailer ? fromRetailer(retailer) : blank())
-  }, [open, retailer, form])
+    if (open) form.reset(retailer ? fromRetailer(retailer) : { ...blank(), phone: initialPhone ?? "", credit_limit: defaultLimit })
+  }, [open, retailer, initialPhone, defaultLimit, form])
 
   const save = useMutation({
     meta: { silentError: true },
@@ -82,6 +86,7 @@ export function RetailerFormDialog({
       toast.success(editing ? "Retailer updated." : `${r.name} added.`)
       qc.invalidateQueries({ queryKey: qk.retailers })
       qc.invalidateQueries({ queryKey: ["analytics"] })
+      qc.invalidateQueries({ queryKey: qk.onboarding })
       onOpenChange(false)
       onSaved?.(r)
     },

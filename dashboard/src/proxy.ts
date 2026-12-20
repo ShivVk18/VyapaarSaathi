@@ -10,17 +10,17 @@ export function proxy(request: NextRequest) {
   const hasSession = request.cookies.has("vs_refresh")
   const { pathname, search } = request.nextUrl
 
-  if (pathname.startsWith("/dashboard") && !hasSession) {
+  if ((pathname.startsWith("/dashboard") || pathname.startsWith("/onboarding")) && !hasSession) {
     const url = new URL("/login", request.url)
     url.searchParams.set("next", pathname + search)
     return NextResponse.redirect(url)
   }
-  if (pathname === "/login" && hasSession && !request.nextUrl.searchParams.has("expired")) {
+  if ((pathname === "/login" || pathname === "/signup") && hasSession && !request.nextUrl.searchParams.has("expired")) {
     return NextResponse.redirect(new URL("/dashboard", request.url))
   }
   return NextResponse.next()
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/login"],
+  matcher: ["/dashboard/:path*", "/onboarding/:path*", "/login", "/signup"],
 }

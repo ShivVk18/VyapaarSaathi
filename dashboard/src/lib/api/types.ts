@@ -27,10 +27,51 @@ export type Distributor = {
   business_name: string
   phone: string
   email: string | null
+  address: string | null
+  city: string | null
+  state: string | null
+  gstin: string | null
+  default_credit_limit: Decimal
+  onboarding_status: OnboardingStatus
   is_active: boolean
   created_at: ISODateTime
   updated_at: ISODateTime
 }
+
+export type DistributorUpdate = Partial<
+  Pick<Distributor, "name" | "business_name" | "email" | "address" | "city" | "state" | "gstin" | "default_credit_limit">
+>
+
+export type OnboardingStatus = "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED"
+export const ONBOARDING_STEPS = ["PROFILE", "CONFIGURATION", "PRODUCTS", "INVENTORY", "RETAILERS", "WHATSAPP", "REVIEW"] as const
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number]
+
+export type Onboarding = {
+  status: OnboardingStatus
+  step: OnboardingStep
+  products: number
+  stocked_products: number
+  retailers: number
+  whatsapp: WhatsAppStatus
+  /** What must still be added before setup can be completed. */
+  missing: ("PRODUCTS" | "INVENTORY" | "RETAILERS")[]
+}
+
+/** REQUESTED: an administrator still has to link the number. */
+export type WhatsAppStatus = "NOT_CONNECTED" | "REQUESTED" | "CONNECTED" | "DISABLED"
+
+export type WhatsAppChannel = {
+  status: WhatsAppStatus
+  phone: string | null
+  connected_at: ISODateTime | null
+  last_message_at: ISODateTime | null
+  /** "console" simulates sending; "none" only stores replies. */
+  sending: "none" | "kipps" | "console"
+}
+
+export type UnknownSender = { phone: string; message_count: number; last_message_at: ISODateTime }
+
+export type RetailerPrice = { id: UUID; retailer_id: UUID; product_id: UUID; price: Decimal }
 
 export type NotificationLanguage = "EN" | "HI" | "HINGLISH"
 
@@ -304,6 +345,10 @@ export type NotificationSettings = {
   payment_reminder_days_before: number
   overdue_reminder_interval_days: number
   overdue_reminder_max: number
+  quotation_followup_enabled: boolean
+  /** null = the server's default */
+  quotation_followup_delay_minutes: number | null
+  quotation_validity_hours: number | null
 }
 
 /* ---- Dashboard analytics (/dashboard/*) ---- */

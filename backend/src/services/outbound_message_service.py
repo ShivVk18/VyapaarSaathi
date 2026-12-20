@@ -35,6 +35,7 @@ from src.core.request_context import AI_AGENT_ACTOR, SYSTEM_ACTOR, current_corre
 from src.events.registry import EventEnvelope, default_registry
 from src.integrations.messaging import MessagingProvider, ProviderError, UnsupportedByProvider
 from src.integrations.phone import InvalidPhoneNumber, normalize_phone
+from src.integrations.kipps.adapter import KippsMessagingProvider
 from src.integrations.registry import get_messaging_provider
 from src.models.base import utc_now
 from src.models.conversation import Conversation, ConversationChannel, ConversationStatus
@@ -43,7 +44,7 @@ from src.models.outbound_delivery import DeliveryStatus, OutboundDelivery, Reply
 from src.models.outbox_event import OutboxEvent
 from src.models.retailer import Retailer
 from src.schemas.message import MessageContent
-from src.services import conversation_service, message_service
+from src.services import conversation_service, message_service, whatsapp_channel_service
 from src.services.ai.tracing import log_event
 from src.services.audit_service import audit
 from src.services.event_service import record_domain_event
@@ -144,6 +145,14 @@ def _finish(session: Session, delivery: OutboundDelivery, status: DeliveryStatus
         })
 
 
+def _provider_for(session: Session, distributor_id: UUID) -> MessagingProvider:
+    """Real messages leave through the distributor's own WhatsApp agent, never another's."""
+    provider = get_messaging_provider()
+    if isinstance(provider, KippsMessagingProvider):
+        return provider.for_agent(whatsapp_channel_service.agent_of(session, distributor_id))
+    return provider
+
+
 def deliver(session: Session, delivery_id: UUID, *, provider: MessagingProvider | None = None,
             outbox_attempt: int = 1) -> DeliveryStatus:
     """Send one queued message. Runs inside the caller's transaction (the outbox handler's)."""
@@ -157,7 +166,7 @@ def deliver(session: Session, delivery_id: UUID, *, provider: MessagingProvider 
     message = session.get(Message, delivery.message_id)
     conversation = session.get(Conversation, delivery.conversation_id)
     retailer = session.get(Retailer, conversation.retailer_id)
-    provider = provider or get_messaging_provider()
+    provider = provider or _provider_for(session, delivery.distributor_id)
     delivery.attempts = max(delivery.attempts + 1, outbox_attempt)
     log_fields: dict[str, Any] = dict(
         correlation_id=current_correlation_id(), distributor_id=delivery.distributor_id, conversation_id=delivery.conversation_id,

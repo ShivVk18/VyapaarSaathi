@@ -36,6 +36,11 @@ const TONES: Record<string, Tone> = {
   STOCK_OUT: "info",
   RESERVED: "warning",
   RELEASED: "neutral",
+  // WhatsApp connection
+  WHATSAPP_NOT_CONNECTED: "neutral",
+  WHATSAPP_REQUESTED: "warning",
+  WHATSAPP_CONNECTED: "success",
+  WHATSAPP_DISABLED: "neutral",
   // Insights
   critical: "danger",
   warning: "warning",

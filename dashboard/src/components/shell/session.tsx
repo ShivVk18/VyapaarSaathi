@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { authApi } from "@/lib/api/auth"
 import { qk } from "@/lib/api/keys"
+import { onboardingApi } from "@/lib/api/onboarding"
 
 export function useMe() {
   return useQuery({ queryKey: qk.me, queryFn: authApi.me, staleTime: 5 * 60_000 })
@@ -11,6 +12,10 @@ export function useMe() {
 
 export function useDistributor() {
   return useQuery({ queryKey: qk.distributor, queryFn: authApi.distributor, staleTime: 5 * 60_000 })
+}
+
+export function useOnboarding() {
+  return useQuery({ queryKey: qk.onboarding, queryFn: onboardingApi.get })
 }
 
 /**
@@ -28,6 +33,7 @@ export const PERM = {
   retailersCredit: "retailers:credit",
   retailersDelete: "retailers:delete",
   catalogWrite: "catalog:write",
+  pricingWrite: "pricing:write",
   inventoryWrite: "inventory:write",
   ordersWrite: "orders:write",
   approvalsDecide: "approvals:decide",

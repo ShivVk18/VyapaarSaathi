@@ -12,7 +12,7 @@
  *
  * Usage:
  *   API_BASE_URL=http://localhost:8000/api/v1 \
- *   DEMO_DISTRIBUTOR_ID=<uuid> DEMO_EMAIL=<owner email> DEMO_PASSWORD=<password> \
+ *   DEMO_EMAIL=<owner email> DEMO_PASSWORD=<password> \
  *   node scripts/seed-demo.mjs [--with-conversation]
  *
  * --with-conversation posts one simulated inbound WhatsApp text and runs it
@@ -21,9 +21,9 @@
  */
 
 const base = (process.env.API_BASE_URL ?? "http://localhost:8000/api/v1").replace(/\/+$/, "")
-const { DEMO_DISTRIBUTOR_ID, DEMO_EMAIL, DEMO_PASSWORD } = process.env
-if (!DEMO_DISTRIBUTOR_ID || !DEMO_EMAIL || !DEMO_PASSWORD) {
-  console.error("Set DEMO_DISTRIBUTOR_ID, DEMO_EMAIL and DEMO_PASSWORD (see the header of this file).")
+const { DEMO_EMAIL, DEMO_PASSWORD } = process.env
+if (!DEMO_EMAIL || !DEMO_PASSWORD) {
+  console.error("Set DEMO_EMAIL and DEMO_PASSWORD (see the header of this file).")
   process.exit(1)
 }
 const withConversation = process.argv.includes("--with-conversation")
@@ -41,7 +41,7 @@ async function call(method, path, body) {
   return data
 }
 
-const login = await call("POST", "/auth/login", { distributor_id: DEMO_DISTRIBUTOR_ID, email: DEMO_EMAIL, password: DEMO_PASSWORD })
+const login = await call("POST", "/auth/login", { email: DEMO_EMAIL, password: DEMO_PASSWORD })
 token = login.access_token
 
 const existing = await call("GET", "/products/?limit=1&include_inactive=true")

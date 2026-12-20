@@ -27,7 +27,7 @@ claims are picked up again when its lease expires.
 | API | `.venv/bin/uvicorn src.main:app` | HTTP API under `/api/v1` |
 | Outbox worker | `.venv/bin/python -m src.workers.outbox_worker` | Delivers domain events to handlers: schedules notification and reminder jobs, and sends queued WhatsApp messages |
 | Job worker | `.venv/bin/python -m src.workers.job_worker` | Runs scheduled jobs: notifications and reminders |
-| Kipps poller | `.venv/bin/python -m src.workers.kipps_poller` | Reads incoming WhatsApp messages from Kipps.AI (only if `KIPPS_POLL_DISTRIBUTOR_ID` is set). Run one instance |
+| Kipps poller | `.venv/bin/python -m src.workers.kipps_poller` | Reads incoming WhatsApp messages from Kipps.AI for every connected distributor. Run one instance |
 | Webhook worker | `.venv/bin/python -m src.webhooks.worker` | Retries stored webhook events and unprocessed inbound messages |
 
 Every worker accepts `--once` (one sweep, then exit; suitable for cron).
@@ -170,15 +170,33 @@ API reference: https://backend.kipps.ai/api/docs/. Operations used:
 
 1. In Kipps.AI, connect a WhatsApp number to an agent.
 2. Create two UTILITY templates with the five variables and texts in `src/services/quotation_texts.py`, and wait for approval.
+   Optional: a third one with two variables, retailer name and order number, named in `KIPPS_ORDER_CONFIRMED_TEMPLATE`. It is sent when staff confirm an order. `order_confirmed` in Meta's Template library fits.
 3. In `.env` set `KIPPS_API_KEY`, `KIPPS_WHATSAPP_AGENT_UUID`, `KIPPS_QUOTATION_TEMPLATE`, `KIPPS_FOLLOWUP_TEMPLATE`, `CRM_PROVIDER=kipps` and `MESSAGING_PROVIDER=kipps`.
 4. `.venv/bin/python -m src.cli kipps-setup` shows what the workspace lacks; `--apply` creates the missing fields and tags.
-5. To receive messages, set `KIPPS_POLL_DISTRIBUTOR_ID` to the distributor that owns the number and run the Kipps poller next to the other workers. `--once` does a single check.
+5. Link the agent to its distributor: `.venv/bin/python -m src.cli connect-whatsapp --distributor-id <id> --agent-uuid <agent id>`. `whatsapp-channels` lists the ids. Each distributor can have its own agent (see [docs/onboarding.md](../docs/onboarding.md)).
+6. To receive messages, run the Kipps poller next to the other workers. `--once` does a single check.
 
 The poller passes each new customer message to the same inbox as the webhook, so duplicates, unknown senders and retries behave the same. The sender must already be a retailer of that distributor. Messages older than `KIPPS_POLL_MAX_AGE_MINUTES` (60) when first seen are stored in `webhook_events` as IGNORED and not acted on, so old chats do not become orders on the first start.
 
 The Kipps agent answers customers itself. Its instructions must tell it never to state prices, stock or order status.
 
 Settings: `QUOTATION_VALIDITY_HOURS`, `QUOTATION_FOLLOWUP_ENABLED`, `QUOTATION_FOLLOWUP_DELAY_MINUTES` (see `.env.example`). A distributor overrides them with `quotation_validity_hours`, `quotation_followup_enabled` and `quotation_followup_delay_minutes` in `PUT /api/v1/notification-settings/`.
+
+### n8n workflow (optional)
+
+With `AUTOMATION_MODE=n8n`, an n8n workflow runs SAVE, ACTION and FOLLOW-UP for one distributor. The AI engine still checks and prices the quotation, then holds it and calls `N8N_WEBHOOK_URL` with the quotation's id. n8n calls back with the `X-Automation-Key` header:
+
+| Endpoint (`/api/v1/automation/quotations/{id}`) | Step |
+|---|---|
+| `POST /save` | Save the contact, inquiry and quotation in the CMS |
+| `POST /send` | Queue the quotation for WhatsApp |
+| `GET` | `next`: `WAIT` until `check_again_at`, `FOLLOW_UP` or `DONE` |
+| `POST /follow-up` | Send the one reminder, if it is due and still appropriate |
+
+- The backend decides whether a step may run; n8n only decides when to ask. Repeated and parallel calls send nothing twice.
+- If n8n does not ask, the job worker sends the quotation after `AUTOMATION_SEND_FALLBACK_SECONDS` (120) and the follow-up `AUTOMATION_FOLLOWUP_FALLBACK_MINUTES` (10) after it was due.
+- Quotations made by staff are not part of the workflow.
+- Code: `services/automation_service.py`. Design: `docs/n8n-integration-plan.md`. The workflow and its setup are in `workflow/`.
 
 ### Local demo without WhatsApp
 
@@ -196,7 +214,7 @@ Set `MESSAGING_PROVIDER=console` (sending is simulated) and `GENERIC_WEBHOOK_SEC
 - Kipps.AI sends approved templates only. Clarifying questions and other free-text replies are stored as UNSUPPORTED for staff.
 - Kipps.AI documents no delivery receipts: SENT means Kipps.AI accepted the message, not that it was read.
 - `send-template` does not document the shape of `parameters`. They are sent as `{field name: value}` using the documented template fields; check this with the first live send.
-- There is one Kipps key per deployment, so all distributors on it share a workspace.
+- There is one Kipps key per deployment, so all distributors on it share a workspace, and a shop that buys from two of them has one Kipps contact for both.
 - No discount rule exists, so `discount_amount` is always 0.
 
 ## Dashboard analytics

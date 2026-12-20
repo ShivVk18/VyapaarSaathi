@@ -76,6 +76,8 @@ def create_retailer(
         **retailer_in.model_dump(),
         distributor_id=distributor.id,
     )
+    if "credit_limit" not in retailer_in.model_fields_set:
+        retailer.credit_limit = distributor.default_credit_limit
 
     session.add(retailer)
     values = snapshot(retailer, AUDITED_FIELDS)

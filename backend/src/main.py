@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from src.api.v1.ai import router as ai_router
 from src.api.v1.approvals import router as approvals_router
 from src.api.v1.auth import router as auth_router
+from src.api.v1.automation import router as automation_router
 from src.api.v1.categories import router as categories_router
 from src.api.v1.conversations import router as conversations_router
 from src.api.v1.credit_ledger import router as credit_ledger_router
@@ -57,6 +58,7 @@ for router in (
     notifications_router,
     settings_router,
     dashboard_router,
+    automation_router,
 ):
     app.include_router(router, prefix="/api/v1")
 

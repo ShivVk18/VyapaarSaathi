@@ -24,6 +24,7 @@ import threading
 from sqlmodel import Session
 
 import src.events.handlers  # noqa: F401  (registers event handlers, which enqueue jobs)
+import src.services.automation_service  # noqa: F401  (registers the n8n workflow jobs)
 import src.services.notification_jobs  # noqa: F401  (registers the job handlers)
 import src.services.quotation_jobs  # noqa: F401  (registers the quotation and CMS jobs)
 from src.core.config import settings

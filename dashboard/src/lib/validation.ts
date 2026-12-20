@@ -39,3 +39,13 @@ export const quantity = (label: string, { allowNegative = false } = {}) =>
     .trim()
     .min(1, `${label} is required`)
     .regex(allowNegative ? /^-?\d{1,11}(\.\d{1,3})?$/ : /^\d{1,11}(\.\d{1,3})?$/, `${label} must be a number with up to 3 decimals`)
+
+/** The backend's password policy (it also refuses common passwords and ones containing your name or email). */
+export const newPassword = z
+  .string()
+  .min(12, "Use at least 12 characters")
+  .max(128)
+  .refine(
+    (v) => [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(v)).length >= 3,
+    "Mix at least three of: lowercase, uppercase, number, symbol",
+  )

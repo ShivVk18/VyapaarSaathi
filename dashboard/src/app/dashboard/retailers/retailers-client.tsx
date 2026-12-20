@@ -29,6 +29,7 @@ import type { Retailer } from "@/lib/api/types"
 import { formatDate, formatDateTime, formatINR } from "@/lib/format"
 
 import { RetailerFormDialog } from "./retailer-form"
+import { RetailerPrices } from "./retailer-prices"
 
 const PAGE_SIZE = 25
 const LANG: Record<string, string> = { EN: "English", HI: "Hindi", HINGLISH: "Hinglish" }
@@ -252,6 +253,8 @@ function RetailerDrawer({ retailerId, onClose, onEdit }: { retailerId: string | 
               <KeyValue label="Message language">{r.preferred_language ? LANG[r.preferred_language] : "Distributor default"}</KeyValue>
               <KeyValue label="Notifications">{r.notifications_opt_out ? "Opted out" : "On"}</KeyValue>
             </dl>
+
+            <RetailerPrices retailerId={r.id} editable={can(PERM.pricingWrite) && r.is_active} />
 
             <section>
               <div className="mb-2 flex items-center justify-between">

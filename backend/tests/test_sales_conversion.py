@@ -36,7 +36,7 @@ from src.models.order import Order
 from src.models.order_draft import OrderDraft
 from src.models.outbound_delivery import DeliveryStatus, OutboundDelivery
 from src.models.quotation import CrmContact, QuotationFollowUp, SalesInquiry, SalesQuotation
-from src.services import job_service, outbound_message_service, outbox_service, quotation_jobs
+from src.services import job_service, outbound_message_service, outbox_service, quotation_jobs, whatsapp_channel_service
 from src.webhooks.providers.generic import sign
 from src.webhooks.rate_limit import limiter
 from src.workers import job_worker  # noqa: F401  (registers the job handlers)
@@ -757,6 +757,7 @@ def test_cms_recreates_a_deleted_contact_and_refuses_unknown_field_shapes():
 
 
 def test_kipps_sends_the_quotation_as_an_approved_template(client, session, headers, shop, monkeypatch):
+    whatsapp_channel_service.connect(session, shop.did, uuid4())
     bodies = []
 
     def api(request: httpx.Request) -> httpx.Response:
@@ -778,6 +779,39 @@ def test_kipps_sends_the_quotation_as_an_approved_template(client, session, head
     assert body["parameters"]["body_1"] == "Gupta Kirana" and body["parameters"]["body_2"] == quotation.quotation_number
     assert body["parameters"]["body_3"] == "10 peti Coca-Cola 250ml, 5 peti Thums Up 250ml"
     assert body["parameters"]["body_4"] == "₹3,550" and not any("\n" in v for v in body["parameters"].values())
+
+
+@pytest.mark.parametrize("template", ["vs_order_confirmed", None])
+def test_confirming_an_order_sends_its_template_once(client, session, headers, shop, monkeypatch, template):
+    """Only the confirmation by staff sends it, not the retailer's "haan"."""
+    whatsapp_channel_service.connect(session, shop.did, uuid4())
+    bodies = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("template-fields/"):
+            count = 2 if request.url.params["template_id"] == "vs_order_confirmed" else 5
+            return httpx.Response(200, json=[{"name": f"body_{n}", "label": "", "type": "text", "required": True}
+                                             for n in range(1, count + 1)])
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    provider = KippsMessagingProvider(KippsClient(api_key="k", base_url="https://kipps.test",
+                                                  transport=httpx.MockTransport(api)))
+    monkeypatch.setattr(outbound_message_service, "get_messaging_provider", lambda: provider)
+    monkeypatch.setattr(settings, "KIPPS_QUOTATION_TEMPLATE", "vs_quotation")
+    monkeypatch.setattr(settings, "KIPPS_ORDER_CONFIRMED_TEMPLATE", template)
+    say(client, shop, INQUIRY)
+    drain(session)
+    say(client, shop, "haan")
+    drain(session)
+    assert [b["template_name"] for b in bodies] == ["vs_quotation"]
+    order, = rows(session, Order, distributor_id=shop.did)
+    assert client.post(f"{API}/orders/{order.id}/confirm", headers=headers).status_code == 200
+    drain(session)
+    drain(session)
+    sent = [b for b in bodies if b["template_name"] != "vs_quotation"]
+    assert [(b["template_name"], b["to"], b["parameters"]) for b in sent] == ([
+        ("vs_order_confirmed", PHONE, {"body_1": "Gupta Kirana", "body_2": order.order_number})] if template else [])
 
 
 def test_kipps_without_a_template_is_unsupported_not_sent(client, session, shop, monkeypatch):

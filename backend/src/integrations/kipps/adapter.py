@@ -33,10 +33,12 @@ class KippsMessagingProvider:
     name = "kipps"
     supports_text = False
     supports_delivery_status = False
+    connected = True
 
     def __init__(self, client: KippsClient | None = None, *, agent_uuid: str | None = None) -> None:
         self._client = client
         self._fields: dict[str, list[str]] = {}
+        self._agent_fields: dict[str, dict[str, list[str]]] = {}
         self._agent_uuid = agent_uuid if agent_uuid is not None else settings.KIPPS_WHATSAPP_AGENT_UUID
 
     @property
@@ -44,6 +46,13 @@ class KippsMessagingProvider:
         if self._client is None:
             self._client = KippsClient.from_settings()
         return self._client
+
+    def for_agent(self, agent_uuid: UUID | None) -> "KippsMessagingProvider":
+        """The same connection, sending as one distributor's agent. None: nothing can be sent."""
+        bound = KippsMessagingProvider(self.client, agent_uuid=str(agent_uuid) if agent_uuid else "")
+        bound.connected = agent_uuid is not None
+        bound._fields = self._agent_fields.setdefault(bound._agent_uuid, {})
+        return bound
 
     def _named_parameters(self, template_name: str, values: list[str]) -> dict[str, str]:
         names = self._fields.get(template_name)
@@ -62,6 +71,8 @@ class KippsMessagingProvider:
 
     def send_template(self, *, to_phone: str, template_name: str, parameters: Any,
                       idempotency_key: str) -> SendResult:
+        if not self.connected:
+            raise UnsupportedByProvider("this distributor has no connected WhatsApp number")
         request = ExternalWhatsAppSendTemplateRequest(
             template_name=template_name,
             to=to_phone,

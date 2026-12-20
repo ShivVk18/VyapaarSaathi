@@ -2,6 +2,9 @@
 export const qk = {
   me: ["auth", "me"] as const,
   distributor: ["distributor"] as const,
+  onboarding: ["onboarding"] as const,
+  whatsapp: ["whatsapp"] as const,
+  unknownSenders: ["whatsapp", "unknown-senders"] as const,
   overview: ["analytics", "overview"] as const,
   analytics: (name: string, params?: unknown) => ["analytics", name, params] as const,
   orders: ["orders"] as const,

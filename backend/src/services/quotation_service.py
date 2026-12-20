@@ -258,7 +258,9 @@ def _valid_until(session: Session, distributor_id: UUID, hours: int | None, now:
 
 def _issue_in_tx(session: Session, quotation: SalesQuotation, lines: Sequence[PricedLine], actor: Actor) -> SalesQuotation:
     # Serialises numbering per distributor. Quotations are never deleted, so count + 1 is free.
-    session.exec(select(Distributor.id).where(Distributor.id == quotation.distributor_id).with_for_update()).one()
+    # FOR NO KEY UPDATE: plain FOR UPDATE deadlocks with other transactions' foreign-key locks on this row.
+    session.exec(select(Distributor.id).where(Distributor.id == quotation.distributor_id)
+                 .with_for_update(key_share=True)).one()
     count = session.exec(select(func.count()).select_from(SalesQuotation).where(
         SalesQuotation.distributor_id == quotation.distributor_id)).one()
     quotation.quotation_number = f"QTN-{count + 1:06d}"
@@ -532,7 +534,7 @@ def convert_in_tx(session: Session, quotation: SalesQuotation, draft: OrderDraft
     if is_expired(quotation):
         raise _expired_error(quotation)
 
-    session.exec(select(Distributor.id).where(Distributor.id == d).with_for_update()).one()
+    session.exec(select(Distributor.id).where(Distributor.id == d).with_for_update(key_share=True)).one()
     items = items_of(session, quotation.id)
     retailer = credit_service.lock_retailer(session, d, quotation.retailer_id)
     if not retailer.is_active:

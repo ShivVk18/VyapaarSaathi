@@ -1,29 +1,32 @@
-import { api, ApiError } from "./client"
-import type { Distributor, UserProfile } from "./types"
+import { api, ApiError, toApiError } from "./client"
+import type { Distributor, DistributorUpdate, UserProfile } from "./types"
 
-export type LoginInput = { distributor_id: string; email: string; password: string }
+export type LoginInput = { email: string; password: string; distributor_id?: string }
+export type RegisterInput = { name: string; business_name: string; email: string; phone: string; password: string }
 
-/** Signs in through the BFF route, which stores tokens in httpOnly cookies. */
-export async function login(input: LoginInput): Promise<void> {
-  const res = await fetch("/api/auth/login", {
+/** Posts to a BFF route that stores the tokens in httpOnly cookies. */
+async function startSession(path: string, input: object): Promise<void> {
+  const res = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
     credentials: "same-origin",
+  }).catch(() => {
+    throw new ApiError(0, "NETWORK_ERROR", "Could not reach the server. Check your connection.")
   })
-  if (!res.ok) {
-    const payload = await res.json().catch(() => null)
-    const detail = payload?.detail
-    if (Array.isArray(detail)) {
-      throw new ApiError(res.status, "VALIDATION_ERROR", "Check the distributor ID, email and password format.")
-    }
-    const message =
-      res.status === 401
-        ? "Incorrect distributor ID, email or password."
-        : (detail?.message as string | undefined) ?? "Sign-in failed. Try again."
-    throw new ApiError(res.status, detail?.code ?? `HTTP_${res.status}`, message)
+  if (!res.ok) throw await toApiError(res)
+}
+
+export async function login(input: LoginInput): Promise<void> {
+  try {
+    await startSession("/api/auth/login", input)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) throw new ApiError(401, err.code, "Incorrect email or password.")
+    throw err
   }
 }
+
+export const register = (input: RegisterInput) => startSession("/api/auth/register", input)
 
 export async function logout(): Promise<void> {
   await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" })
@@ -34,6 +37,6 @@ export const authApi = {
   changePassword: (body: { current_password: string; new_password: string }) =>
     api.post<void>("/auth/change-password", body),
   distributor: () => api.get<Distributor>("/distributors/me"),
-  updateDistributor: (body: Partial<Pick<Distributor, "name" | "business_name" | "email">>) =>
+  updateDistributor: (body: DistributorUpdate) =>
     api.patch<Distributor>("/distributors/me", body),
 }

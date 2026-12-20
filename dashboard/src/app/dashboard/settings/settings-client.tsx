@@ -8,6 +8,9 @@ import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
 import { z } from "zod"
 
+import { DefaultCreditForm } from "@/components/business/default-credit-form"
+import { ProfileForm } from "@/components/business/profile-form"
+import { WhatsAppConnection } from "@/components/business/whatsapp-connection"
 import { ErrorState } from "@/components/common/error-state"
 import { Field, fieldA11y } from "@/components/common/form-dialog"
 import { TableSkeleton } from "@/components/common/loading-skeleton"
@@ -24,6 +27,7 @@ import { qk } from "@/lib/api/keys"
 import { settingsApi } from "@/lib/api/settings"
 import type { NotificationSettings } from "@/lib/api/types"
 import { formatDate } from "@/lib/format"
+import { newPassword } from "@/lib/validation"
 
 const TIMEZONES = ["Asia/Kolkata", "Asia/Dubai", "Asia/Kathmandu", "Asia/Dhaka", "Asia/Singapore", "UTC"]
 
@@ -44,44 +48,20 @@ export function SettingsClient() {
               </p>
             </div>
           </Panel>
-          <Panel title="WhatsApp integration">
-            <div className="px-4 py-4 text-sm">
-              <p className="font-medium">Status not available</p>
-              <p className="mt-1 text-muted-foreground">
-                The API doesn’t report the WhatsApp connection status yet. Once connected, incoming chats appear under Conversations.
-              </p>
-            </div>
+          <Panel title="WhatsApp">
+            <WhatsAppConnection />
           </Panel>
+          <CreditPolicy />
         </div>
       </div>
     </div>
   )
 }
 
-const distributorSchema = z.object({
-  name: z.string().trim().min(1, "Name is required").max(255),
-  business_name: z.string().trim().min(1, "Business name is required").max(255),
-  email: z.union([z.literal(""), z.string().trim().email("Enter a valid email")]),
-})
-
 function DistributorProfile() {
   const can = useCan()
-  const qc = useQueryClient()
   const d = useDistributor()
   const editable = can(PERM.distributorManage)
-  const form = useForm<z.infer<typeof distributorSchema>>({ resolver: zodResolver(distributorSchema) })
-  useEffect(() => {
-    if (d.data) form.reset({ name: d.data.name, business_name: d.data.business_name, email: d.data.email ?? "" })
-  }, [d.data, form])
-  const save = useMutation({
-    mutationFn: (v: z.infer<typeof distributorSchema>) => authApi.updateDistributor({ ...v, email: v.email || null }),
-    onSuccess: (data) => {
-      qc.setQueryData(qk.distributor, data)
-      toast.success("Business profile saved.")
-    },
-  })
-  const e = form.formState.errors
-
   return (
     <Panel title="Business profile">
       {d.isLoading ? (
@@ -89,40 +69,31 @@ function DistributorProfile() {
       ) : d.error ? (
         <ErrorState error={d.error} onRetry={() => d.refetch()} />
       ) : d.data ? (
-        <form onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate className="grid gap-4 p-4">
-          <Field id="d-bname" label="Business name" error={e.business_name?.message}>
-            <Input {...fieldA11y("d-bname", e.business_name?.message)} disabled={!editable} {...form.register("business_name")} />
-          </Field>
-          <Field id="d-name" label="Contact name" error={e.name?.message}>
-            <Input {...fieldA11y("d-name", e.name?.message)} disabled={!editable} {...form.register("name")} />
-          </Field>
-          <Field id="d-email" label="Business email" optional error={e.email?.message}>
-            <Input {...fieldA11y("d-email", e.email?.message)} type="email" disabled={!editable} {...form.register("email")} />
-          </Field>
+        <ProfileForm distributor={d.data} editable={editable}>
           <dl className="divide-y rounded-md border px-3">
-            <KeyValue label="WhatsApp business phone">{d.data.phone}</KeyValue>
-            <KeyValue label="Distributor ID">
-              <code className="font-mono text-xs">{d.data.id}</code>
-            </KeyValue>
+            <KeyValue label="Account phone">{d.data.phone}</KeyValue>
             <KeyValue label="Member since">{formatDate(d.data.created_at)}</KeyValue>
           </dl>
-          {editable ? (
-            <Button type="submit" className="justify-self-start" disabled={save.isPending || !form.formState.isDirty}>
-              {save.isPending ? "Saving…" : "Save profile"}
-            </Button>
-          ) : (
-            <p className="text-xs text-muted-foreground">Only the owner can edit the business profile.</p>
-          )}
-        </form>
+        </ProfileForm>
       ) : null}
     </Panel>
   )
 }
 
+function CreditPolicy() {
+  const can = useCan()
+  const d = useDistributor()
+  return d.data ? (
+    <Panel title="Credit">
+      <DefaultCreditForm distributor={d.data} editable={can(PERM.distributorManage)} />
+    </Panel>
+  ) : null
+}
+
 const passwordSchema = z
   .object({
     current_password: z.string().min(1, "Enter your current password"),
-    new_password: z.string().min(8, "Use at least 8 characters").max(128),
+    new_password: newPassword,
     confirm: z.string(),
   })
   .refine((v) => v.new_password === v.confirm, { path: ["confirm"], message: "Passwords don’t match" })

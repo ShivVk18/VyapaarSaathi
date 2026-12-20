@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation"
 import { useMemo } from "react"
 
 import { RankBarChart, TrendChart } from "@/components/charts/charts"
+import { SetupBanner } from "@/components/business/setup-banner"
 import { DataTable } from "@/components/common/data-table"
 import { EmptyState } from "@/components/common/empty-state"
 import { ErrorState } from "@/components/common/error-state"
@@ -115,6 +116,8 @@ export function OverviewClient() {
           </>
         }
       />
+
+      <SetupBanner />
 
       {overview.error ? (
         <Panel>

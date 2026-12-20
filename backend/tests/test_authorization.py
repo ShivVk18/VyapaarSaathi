@@ -13,6 +13,7 @@ from tests.conftest import make_retailer
 API = "/api/v1"
 PUBLIC_ROUTES = {
     ("POST", f"{API}/auth/login"),
+    ("POST", f"{API}/auth/register"),
     ("POST", f"{API}/auth/refresh"),
     ("POST", f"{API}/auth/logout"),
 }

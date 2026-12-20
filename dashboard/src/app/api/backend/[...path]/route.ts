@@ -23,7 +23,7 @@ import {
 
 // Token-issuing endpoints must never answer the browser directly, or the
 // tokens would be readable by page scripts. They go through /api/auth/*.
-const BLOCKED = new Set(["auth/login", "auth/refresh", "auth/logout"])
+const BLOCKED = new Set(["auth/login", "auth/register", "auth/refresh", "auth/logout"])
 const FORWARD_REQUEST_HEADERS = ["content-type", "accept"]
 const FORWARD_RESPONSE_HEADERS = ["content-type"]
 

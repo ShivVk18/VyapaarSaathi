@@ -39,6 +39,8 @@ os.environ["KIPPS_POLL_DISTRIBUTOR_ID"] = ""
 os.environ["KIPPS_WHATSAPP_AGENT_UUID"] = ""
 os.environ["KIPPS_QUOTATION_TEMPLATE"] = ""
 os.environ["KIPPS_FOLLOWUP_TEMPLATE"] = ""
+os.environ["KIPPS_ORDER_CONFIRMED_TEMPLATE"] = ""
+os.environ["AUTOMATION_MODE"] = "backend"
 
 
 def _prepare_test_database() -> None:
@@ -75,6 +77,7 @@ from src.main import app  # noqa: E402
 from src.models.distributor import Distributor  # noqa: E402
 from src.models.user import User, UserRole  # noqa: E402
 from src.services.auth_service import start_session  # noqa: E402
+from src.webhooks.rate_limit import limiter  # noqa: E402
 
 
 @pytest.fixture()
@@ -88,6 +91,11 @@ def session() -> Generator[Session, None, None]:
         session.close()
         transaction.rollback()
         connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits() -> None:
+    limiter.reset()
 
 
 @pytest.fixture()

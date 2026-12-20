@@ -145,7 +145,8 @@ def test_inactive_distributor_rejected(client, session, account):
 
 
 def test_login_validates_input(client, account):
-    assert client.post(f"{AUTH}/login", json={"email": account.email, "password": PASSWORD}).status_code == 422
+    assert client.post(f"{AUTH}/login", json={"password": PASSWORD}).status_code == 422
+    assert client.post(f"{AUTH}/login", json={"email": account.email}).status_code == 422
     assert login(client, account, role="OWNER").status_code == 422  # extra fields forbidden
 
 

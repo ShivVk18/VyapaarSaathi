@@ -71,6 +71,7 @@ export function ProductFormDialog({
     onSuccess: (p) => {
       toast.success(product ? "Product updated." : `${p.name} added to the catalog.`)
       qc.invalidateQueries({ queryKey: qk.products })
+      qc.invalidateQueries({ queryKey: qk.onboarding })
       onOpenChange(false)
       onSaved?.(p)
     },

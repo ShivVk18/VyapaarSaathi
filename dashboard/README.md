@@ -16,21 +16,18 @@ uv sync --no-install-project
 PYTHONPATH=. .venv/bin/alembic upgrade head
 JWT_SECRET_KEY=... .venv/bin/uvicorn src.main:app --port 8000
 
-# 2. Create a distributor and its owner (prints the distributor ID used at sign-in)
-VYAPAAR_NEW_USER_PASSWORD='choose-a-strong-one' PYTHONPATH=. .venv/bin/python -m src.cli \
-  create-distributor --name "Your Name" --business-name "Your Business" \
-  --phone "+9198XXXXXXXX" --owner-name "Owner" --owner-email owner@example.com
-
-# 3. Dashboard (this folder)
+# 2. Dashboard (this folder)
 cp .env.example .env.local          # set API_BASE_URL if the API isn't on :8000
 npm install
 npm run dev                         # http://localhost:3000
 ```
 
+Create an account at http://localhost:3000/signup.
+
 Optional demo data, created through the API and marked `[DEMO]`:
 
 ```bash
-API_BASE_URL=http://localhost:8000/api/v1 DEMO_DISTRIBUTOR_ID=<uuid> \
+API_BASE_URL=http://localhost:8000/api/v1 \
 DEMO_EMAIL=owner@example.com DEMO_PASSWORD=... node scripts/seed-demo.mjs [--with-conversation]
 ```
 
@@ -60,15 +57,15 @@ The browser never calls the API directly, so no `NEXT_PUBLIC_*` variable is need
 The API returns bearer tokens in JSON and has no CORS configuration, so this
 app acts as a backend-for-frontend:
 
-- `POST /api/auth/login` calls `/auth/login` and stores the access and refresh
+- `POST /api/auth/login` and `POST /api/auth/register` call the API and store the access and refresh
   tokens in **httpOnly**, `SameSite=Lax` cookies (`Secure` in production). Page
   JavaScript can't read them, and nothing is written to localStorage except the
-  last distributor ID (an identifier, not a secret) and the sidebar preference.
+  sidebar preference.
 - `/api/backend/<path>` forwards to `API_BASE_URL/<path>` with
   `Authorization: Bearer <access>`. When the access token is missing, or the API
   answers `401 NOT_AUTHENTICATED`, it refreshes once and retries. Refreshes are
   de-duplicated per refresh token, because the API revokes the whole session
-  family if a rotated token is reused. Token-issuing paths (`auth/login|refresh|logout`)
+  family if a rotated token is reused. Token-issuing paths (`auth/login|register|refresh|logout`)
   are blocked on this proxy.
 - If the refresh fails, the cookies are cleared and the client is sent to
   `/login?expired=1`. Other 401s, such as a wrong current password, are shown
@@ -89,8 +86,9 @@ use sticky sessions or a shared lock.
 src/
   proxy.ts                      optimistic route guard
   app/
-    login/                      sign-in page + form
-    api/auth/{login,logout}/    BFF auth route handlers
+    login/, signup/             sign-in and sign-up
+    onboarding/                 setup wizard for a new distributor
+    api/auth/{login,register,logout}/  BFF auth route handlers
     api/backend/[...path]/      authenticated API proxy
     dashboard/                  one folder per section; page.tsx is a server
                                 shell, *-client.tsx holds the interactive UI
@@ -130,6 +128,6 @@ src/
   so names are joined from cached lists.
 - Stock movements and ledger entries are listed oldest first. Their histories
   load per product or retailer and are shown newest first.
-- Not available in the API yet: team/user management, WhatsApp connection
-  status, reactivating a deactivated retailer or product, and sending a staff
+- Not available in the API yet: team/user management, password reset by email,
+  reactivating a deactivated retailer or product, and sending a staff
   reply over WhatsApp. The UI says so instead of offering controls that do nothing.

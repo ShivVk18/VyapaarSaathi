@@ -1,0 +1,91 @@
+{
+  "id": "vyapaarErrors0001",
+  "name": "VyapaarSaathi: failed runs",
+  "nodes": [
+    {
+      "id": "vs-01",
+      "name": "A run failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "vs-02",
+      "name": "What failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "w",
+              "name": "workflow",
+              "type": "string",
+              "value": "={{ $json.workflow.name }}"
+            },
+            {
+              "id": "s",
+              "name": "failed_step",
+              "type": "string",
+              "value": "={{ $json.execution?.lastNodeExecuted ?? 'trigger' }}"
+            },
+            {
+              "id": "m",
+              "name": "error",
+              "type": "string",
+              "value": "={{ ($json.execution?.error ?? $json.trigger?.error)?.message ?? 'unknown' }}"
+            },
+            {
+              "id": "u",
+              "name": "run",
+              "type": "string",
+              "value": "={{ $json.execution?.url ?? '' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "vs-03",
+      "name": "Note 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -200
+      ],
+      "parameters": {
+        "content": "Records the step that failed. The backend's workers send the quotation or reminder if n8n does not.",
+        "width": 460,
+        "height": 360,
+        "color": 3
+      }
+    }
+  ],
+  "connections": {
+    "A run failed": {
+      "main": [
+        [
+          {
+            "node": "What failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

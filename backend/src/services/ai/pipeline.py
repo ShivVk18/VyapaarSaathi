@@ -19,7 +19,8 @@ it holds is still current, so a re-claimed run cannot apply twice.
 The engine only builds drafts and replies. It never confirms orders,
 reserves stock or posts ledger entries. With deliver_reply=True (messages
 that arrived through a webhook) its reply is queued for sending in the same
-transaction as the analysis (outbound_message_service). When it
+transaction as the analysis (outbound_message_service); a quotation is held
+for the n8n workflow instead when that is on (automation_service). When it
 cannot or must not handle a conversation it escalates it to a person
 (NEEDS_HUMAN, see escalation) and stops acting on it.
 
@@ -50,6 +51,7 @@ from src.models.order_draft import DecisionOutcome, DraftChangeSource, OrderDraf
 from src.models.quotation import InquiryStatus, SalesQuotation
 from src.models.user import User
 from src.services import (
+    automation_service,
     conversation_service,
     message_service,
     order_draft_service,
@@ -243,8 +245,15 @@ def _accept_quotation(session: Session, conversation: Conversation, message: Mes
     """
     "haan" on a quoted draft. It accepts exactly the quotation the retailer
     saw. If that one expired, or staff edited the draft since, a fresh
-    quotation is sent instead and needs its own yes.
+    quotation is sent instead and needs its own yes. One still held for the
+    n8n workflow was never seen: it is sent now instead of accepted.
     """
+    if quotation is not None and quotation.draft_version == draft.version \
+            and not quotation_service.is_expired(quotation) and automation_service.is_held(session, quotation):
+        text = quotation_service.text_of(session, quotation,
+                                         needs_approval=draft.decision == DecisionOutcome.CREDIT_LIMIT_EXCEEDED)
+        return _Outcome(EngineAction.DRAFT_UPDATED, draft, draft.decision, text, quotation=quotation,
+                        notes=[f"quotation {quotation.quotation_number} sent before it was accepted"])
     if quotation is not None and quotation.draft_version == draft.version \
             and not quotation_service.is_expired(quotation):
         quotation_service.accept_in_tx(session, quotation, actor=AI_AGENT_ACTOR, message_id=message.id)
@@ -626,7 +635,12 @@ def _apply(session: Session, distributor_id: UUID, message_id: UUID, claim: _Cla
         # A reply replaced by the guard or by a handoff notice is not the quotation.
         sends_quotation = outcome.quotation is not None and outcome.escalation is None and not reply_problems
         if deliver_reply and outcome.reply:
-            if sends_quotation:
+            delivery, held = None, False
+            if sends_quotation and settings.workflow_runs_for(distributor_id):
+                held = automation_service.hold_in_tx(session, outcome.quotation, message_id=message.id)
+            if held:
+                trace["held_for_workflow"] = True
+            elif sends_quotation:
                 delivery = quotation_service.queue_in_tx(
                     session, outcome.quotation, conversation, text=outcome.reply,
                     idempotency_key=f"ai-reply:{message.id}", sender_type=MessageSenderType.AI_AGENT)

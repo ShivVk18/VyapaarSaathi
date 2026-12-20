@@ -22,6 +22,7 @@ from src.integrations.messaging import ProviderError
 from src.integrations.phone import InvalidPhoneNumber, normalize_phone
 from src.integrations.registry import get_crm_provider
 from src.jobs.registry import DeferJob, JobContext, PermanentJobError, RetryableJobError, default_job_registry
+from src.models.background_job import BackgroundJob
 from src.models.base import utc_now
 from src.models.conversation import ConversationChannel, ConversationStatus
 from src.models.notification import NotificationStatus, NotificationType
@@ -60,6 +61,15 @@ MANAGED_TAGS = frozenset({TAG_INQUIRY, *STAGE_TAGS.values()})
 
 # --- scheduling (caller's transaction) -----------------------------------------------
 
+def workflow_job(session: Session, distributor_id: UUID, quotation_id: UUID | str) -> BackgroundJob | None:
+    """The send fallback of a quotation handed to the n8n workflow (automation_service), else None."""
+    return job_service.find_by_key(session, distributor_id, f"automation-send:{quotation_id}")
+
+
+def follow_up_key(quotation_id: UUID | str) -> str:
+    return f"reminder:quotation:{quotation_id}:1"
+
+
 def schedule_expiry(session: Session, distributor_id: UUID, quotation_id: UUID | str, valid_until: datetime):
     return job_service.enqueue(session, distributor_id, EXPIRE, {"quotation_id": str(quotation_id)},
                                idempotency_key=f"quotation-expire:{quotation_id}", run_at=valid_until)
@@ -80,10 +90,16 @@ def schedule_follow_up(session: Session, quotation: SalesQuotation) -> Quotation
     due = (quotation.sent_at or utc_now()) + timedelta(minutes=minutes)
     if due >= quotation.valid_until:
         return None
+    run_at = due
+    if settings.workflow_runs_for(quotation.distributor_id) and workflow_job(
+            session, quotation.distributor_id, quotation.id) is not None:
+        # n8n asks for it when it is due; this job is then only the fallback.
+        late = due + timedelta(minutes=settings.AUTOMATION_FOLLOWUP_FALLBACK_MINUTES)
+        run_at = late if late < quotation.valid_until else due
     follow_up = QuotationFollowUp(distributor_id=quotation.distributor_id, quotation_id=quotation.id, due_at=due)
     job = job_service.enqueue(session, quotation.distributor_id, QUOTATION_FOLLOWUP,
                               {"quotation_id": str(quotation.id), "followup_id": str(follow_up.id)},
-                              idempotency_key=f"reminder:quotation:{quotation.id}:1", run_at=due)
+                              idempotency_key=follow_up_key(quotation.id), run_at=run_at)
     session.flush()
     follow_up.job_id = job.id
     session.add(follow_up)
@@ -93,61 +109,78 @@ def schedule_follow_up(session: Session, quotation: SalesQuotation) -> Quotation
 
 # --- handlers ------------------------------------------------------------------------------
 
+def send_follow_up(session: Session, distributor_id: UUID, quotation_id: UUID) -> QuotationFollowUp | None:
+    """
+    Send the quotation's follow-up if it is still appropriate, else mark it
+    SKIPPED. One that already left SCHEDULED is returned unchanged, so the
+    job and the n8n workflow may both ask. Raises DeferJob in quiet hours.
+    """
+    d = distributor_id
+    quotation = quotation_service.get_quotation(session, d, quotation_id)
+    # Same order as message processing: conversation first, then the quotation.
+    conversation = conversation_service.find_open_conversation(
+        session, d, quotation.retailer_id, ConversationChannel.WHATSAPP, lock=True)
+    quotation = quotation_service.get_quotation(session, d, quotation.id, lock=True)
+    follow_up = session.exec(
+        select(QuotationFollowUp)
+        .where(QuotationFollowUp.quotation_id == quotation.id, QuotationFollowUp.sequence == 1)
+        .with_for_update().execution_options(populate_existing=True)
+    ).first()
+    if follow_up is None:
+        return None
+    if follow_up.status != FollowUpStatus.SCHEDULED:
+        return follow_up
+
+    tenant = notification_service.get_settings(session, d)
+    reason = (
+        f"QUOTATION_{quotation.status.value}" if quotation.status != QuotationStatus.SENT
+        else "QUOTATION_EXPIRED" if quotation_service.is_expired(quotation)
+        else "FOLLOWUP_DISABLED" if not (settings.QUOTATION_FOLLOWUP_ENABLED and tenant.quotation_followup_enabled)
+        else f"CONVERSATION_{conversation.status.value}"  # a person is talking to the retailer
+        if conversation is not None and conversation.status != ConversationStatus.ACTIVE
+        else None
+    )
+    if reason is None:
+        items = quotation_service.items_of(session, quotation.id)
+        notification = notification_service.notify_retailer(
+            session, d, retailer_id=quotation.retailer_id, notification_type=NotificationType.QUOTATION_FOLLOWUP,
+            context={"quotation_number": quotation.quotation_number, "amount": format_inr(quotation.total_amount),
+                     "items": quotation_texts.items_line(items),
+                     "valid_until": quotation_service.valid_until_text(session, quotation)},
+            idempotency_key=follow_up_key(quotation.id), entity_type="quotation", entity_id=quotation.id, job_id=follow_up.job_id,
+            respect_quiet_hours=True, kind=ReplyKind.QUOTATION_FOLLOWUP,
+            template_name=settings.KIPPS_FOLLOWUP_TEMPLATE,
+            template_parameters=quotation_service.template_parameters(session, quotation))
+        if notification.status == NotificationStatus.SKIPPED:
+            reason = notification.skip_reason
+    if reason is not None:
+        follow_up.status, follow_up.skip_reason = FollowUpStatus.SKIPPED, reason[:100]
+    else:
+        follow_up.status = FollowUpStatus.QUEUED
+        follow_up.outbound_delivery_id = notification.outbound_delivery_id
+        record_domain_event(session, d, "sales.quotation.followup_due", "quotation", quotation.id, {
+            "quotation_id": quotation.id, "quotation_number": quotation.quotation_number,
+            "retailer_id": quotation.retailer_id, "followup_id": follow_up.id, "sequence": follow_up.sequence})
+    follow_up.updated_at = utc_now()
+    session.add(follow_up)
+    return follow_up
+
+
 @default_job_registry.register
 class QuotationFollowUpJob:
     job_type = QUOTATION_FOLLOWUP
 
     def handle(self, session: Session, job: JobContext) -> dict[str, Any]:
-        d = job.distributor_id
-        quotation = _scoped(session, SalesQuotation, d, job.payload.get("quotation_id"), "quotation")
-        # Same order as message processing: conversation first, then the quotation.
-        conversation = conversation_service.find_open_conversation(
-            session, d, quotation.retailer_id, ConversationChannel.WHATSAPP, lock=True)
-        quotation = quotation_service.get_quotation(session, d, quotation.id, lock=True)
-        follow_up = session.exec(
-            select(QuotationFollowUp)
-            .where(QuotationFollowUp.id == _uuid(job.payload.get("followup_id"), "followup_id"),
-                   QuotationFollowUp.quotation_id == quotation.id)
-            .with_for_update().execution_options(populate_existing=True)
-        ).first()
+        quotation = _scoped(session, SalesQuotation, job.distributor_id, job.payload.get("quotation_id"), "quotation")
+        before = session.exec(select(QuotationFollowUp.status).where(
+            QuotationFollowUp.id == _uuid(job.payload.get("followup_id"), "followup_id"),
+            QuotationFollowUp.quotation_id == quotation.id)).first()
+        follow_up = send_follow_up(session, job.distributor_id, quotation.id) if before is not None else None
         if follow_up is None:
             raise PermanentJobError("FOLLOWUP_NOT_FOUND", "follow-up not found for this quotation")
-        if follow_up.status != FollowUpStatus.SCHEDULED:
-            return _skipped(follow_up.skip_reason or follow_up.status.value)
-
-        tenant = notification_service.get_settings(session, d)
-        reason = (
-            f"QUOTATION_{quotation.status.value}" if quotation.status != QuotationStatus.SENT
-            else "QUOTATION_EXPIRED" if quotation_service.is_expired(quotation)
-            else "FOLLOWUP_DISABLED" if not (settings.QUOTATION_FOLLOWUP_ENABLED and tenant.quotation_followup_enabled)
-            else f"CONVERSATION_{conversation.status.value}"  # a person is talking to the retailer
-            if conversation is not None and conversation.status != ConversationStatus.ACTIVE
-            else None
-        )
-        if reason is None:
-            items = quotation_service.items_of(session, quotation.id)
-            notification = notification_service.notify_retailer(
-                session, d, retailer_id=quotation.retailer_id, notification_type=NotificationType.QUOTATION_FOLLOWUP,
-                context={"quotation_number": quotation.quotation_number, "amount": format_inr(quotation.total_amount),
-                         "items": quotation_texts.items_line(items),
-                         "valid_until": quotation_service.valid_until_text(session, quotation)},
-                idempotency_key=job.idempotency_key, entity_type="quotation", entity_id=quotation.id, job_id=job.id,
-                respect_quiet_hours=True, kind=ReplyKind.QUOTATION_FOLLOWUP,
-                template_name=settings.KIPPS_FOLLOWUP_TEMPLATE,
-                template_parameters=quotation_service.template_parameters(session, quotation))
-            if notification.status == NotificationStatus.SKIPPED:
-                reason = notification.skip_reason
-        if reason is not None:
-            follow_up.status, follow_up.skip_reason = FollowUpStatus.SKIPPED, reason[:100]
-        else:
-            follow_up.status = FollowUpStatus.QUEUED
-            follow_up.outbound_delivery_id = notification.outbound_delivery_id
-            record_domain_event(session, d, "sales.quotation.followup_due", "quotation", quotation.id, {
-                "quotation_id": quotation.id, "quotation_number": quotation.quotation_number,
-                "retailer_id": quotation.retailer_id, "followup_id": follow_up.id, "sequence": follow_up.sequence})
-        follow_up.updated_at = utc_now()
-        session.add(follow_up)
-        return _skipped(reason) if reason else {"outcome": "followup:QUEUED", "followup_id": str(follow_up.id)}
+        if before == FollowUpStatus.SCHEDULED and follow_up.status == FollowUpStatus.QUEUED:
+            return {"outcome": "followup:QUEUED", "followup_id": str(follow_up.id)}
+        return _skipped(follow_up.skip_reason or follow_up.status.value)
 
 
 @default_job_registry.register
@@ -248,8 +281,15 @@ class CrmSyncJob:
         provider = get_crm_provider()
         if provider is None:
             return _skipped("CRM_NOT_CONFIGURED")
+        retailer_id = _uuid(job.payload.get("retailer_id"), "retailer_id")
+        if since := job.payload.get("unless_synced_since"):
+            if session.exec(select(CrmContact.id).where(
+                    CrmContact.distributor_id == job.distributor_id, CrmContact.retailer_id == retailer_id,
+                    CrmContact.provider == provider.name,
+                    CrmContact.last_synced_at >= datetime.fromisoformat(since))).first():
+                return _skipped("ALREADY_SYNCED")
         try:
-            return sync_contact(session, job.distributor_id, _uuid(job.payload.get("retailer_id"), "retailer_id"), provider)
+            return sync_contact(session, job.distributor_id, retailer_id, provider)
         except ProviderError as exc:
             if exc.retryable:
                 raise RetryableJobError(f"{exc.code}: {exc.message}") from None
