@@ -38,7 +38,13 @@ from src.models.quotation import SalesQuotation
 from src.models.retailer import Retailer
 from src.notifications import templates
 from src.notifications.templates import TemplateError, format_inr
-from src.services import credit_service, job_service, notification_service, quotation_texts
+from src.services import (
+    credit_service,
+    job_service,
+    notification_service,
+    quotation_texts,
+    whatsapp_channel_service,
+)
 
 
 NOTIFY = "notification.send"
@@ -233,7 +239,8 @@ class SendNotificationJob:
                 if notification_type == T.ORDER_CONFIRMED:
                     # For providers that send approved templates only: {{1}} retailer name, {{2}} order number.
                     common.update(template="ORDER_CONFIRMED", template_parameters=quotation_texts.template_values(
-                        context["retailer_name"][:100], context["order_number"]))
+                        context["retailer_name"][:100],
+                        whatsapp_channel_service.with_sender(session, d, context["order_number"])))
                 notification = notification_service.notify_retailer(
                     session, d, retailer_id=_uuid(p.get("retailer_id"), "retailer_id"), **common)
             else:
@@ -342,7 +349,8 @@ class PaymentReminderJob:
                 idempotency_key=job.idempotency_key, entity_type="order", entity_id=order.id, job_id=job.id,
                 respect_quiet_hours=True, template="PAYMENT_REMINDER",
                 template_parameters=quotation_texts.template_values(
-                    _retailer_name(session, d, order.retailer_id)[:100], context["order_number"],
+                    _retailer_name(session, d, order.retailer_id)[:100],
+                    whatsapp_channel_service.with_sender(session, d, context["order_number"]),
                     context["amount"], context["due_date"]),
             )
         except TemplateError as exc:

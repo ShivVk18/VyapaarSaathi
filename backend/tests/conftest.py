@@ -37,7 +37,7 @@ os.environ["CRM_PROVIDER"] = "none"
 os.environ["KIPPS_API_KEY"] = ""
 os.environ["KIPPS_POLL_DISTRIBUTOR_ID"] = ""
 os.environ["KIPPS_WHATSAPP_AGENT_UUID"] = ""
-for _kind in ("QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER"):
+for _kind in ("QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER", "CHOOSE_DISTRIBUTOR"):
     for _suffix in ("", "_EN", "_HI", "_HINGLISH"):
         os.environ[f"KIPPS_{_kind}_TEMPLATE{_suffix}"] = ""
 os.environ["AUTOMATION_MODE"] = "backend"

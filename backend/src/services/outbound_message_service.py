@@ -147,10 +147,12 @@ def _finish(session: Session, delivery: OutboundDelivery, status: DeliveryStatus
 
 def _provider_for(session: Session, distributor_id: UUID) -> MessagingProvider:
     """Real messages leave through the distributor's own WhatsApp agent, never another's."""
+    return provider_for_agent(whatsapp_channel_service.agent_of(session, distributor_id))
+
+
+def provider_for_agent(agent_uuid: UUID | None) -> MessagingProvider:
     provider = get_messaging_provider()
-    if isinstance(provider, KippsMessagingProvider):
-        return provider.for_agent(whatsapp_channel_service.agent_of(session, distributor_id))
-    return provider
+    return provider.for_agent(agent_uuid) if isinstance(provider, KippsMessagingProvider) else provider
 
 
 def deliver(session: Session, delivery_id: UUID, *, provider: MessagingProvider | None = None,

@@ -9,7 +9,8 @@ messages that could not be processed.
     .venv/bin/python -m src.workers.kipps_poller --once   # one check, then exit
 
 Every connected WhatsApp channel is read (services.whatsapp_channel_service),
-and a message belongs to the distributor of the agent it was read from. New
+and a message belongs to the distributor of the agent it was read from (if
+several share it, see services.shared_number_service). New
 channels are picked up without a restart.
 
 Settings (env): KIPPS_API_KEY (required), KIPPS_POLL_INTERVAL_SECONDS,
@@ -54,12 +55,12 @@ class KippsPoller:
 
     def run_once(self) -> PollResult:
         total, error = PollResult(), None
-        for distributor_id, agent_uuid in self._channels():
+        for distributor_id, agent_uuid, shared_by in self._channels():
             try:
                 result = poll_once(self.session_factory, self.client, distributor_id=distributor_id,
-                                   agent_uuid=agent_uuid)
+                                   agent_uuid=agent_uuid, shared_by=shared_by)
             except ProviderError as exc:  # one distributor's agent must not hold up the others
-                logger.warning("Channel of distributor %s could not be read: %s", distributor_id, exc.code)
+                logger.warning("Channel of distributor %s could not be read: %s", distributor_id or "(shared)", exc.code)
                 error = error or exc
                 continue
             for name, value in vars(result).items():
@@ -72,11 +73,14 @@ class KippsPoller:
             raise error
         return result
 
-    def _channels(self) -> list[tuple[UUID, UUID]]:
+    def _channels(self) -> list[tuple[UUID | None, UUID, list[UUID]]]:
+        """(distributor, agent, []) or, once per shared agent, (None, agent, its distributors)."""
         if self.distributor_id is not None and self.agent_uuid is not None:
-            return [(self.distributor_id, self.agent_uuid)]
+            return [(self.distributor_id, self.agent_uuid, [])]
         with self.session_factory() as session:
-            return whatsapp_channel_service.connected(session)
+            shared = whatsapp_channel_service.shared_agents(session)
+            own = [(d, a, []) for d, a in whatsapp_channel_service.connected(session) if a not in shared]
+            return own + [(None, agent, members) for agent, members in shared.items()]
 
     def step(self) -> float:
         """One check that never raises. Returns the seconds to wait before the next."""

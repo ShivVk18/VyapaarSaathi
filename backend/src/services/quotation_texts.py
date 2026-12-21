@@ -52,7 +52,7 @@ def _fit(rows: Sequence[str], limit: int, separator: str, more: str) -> str:
 
 
 def quotation_text(quotation: SalesQuotation, items: Sequence[SalesQuotationItem], tz: ZoneInfo, *,
-                   needs_approval: bool = False, intro: str | None = None) -> str:
+                   needs_approval: bool = False, intro: str | None = None, reference: str | None = None) -> str:
     rows = [
         f"{n}. {item_label(i.product_name_snapshot, i.quantity, i.unit_snapshot)} x {money(i.unit_price)}"
         f" = {money(i.line_total)}"
@@ -60,7 +60,7 @@ def quotation_text(quotation: SalesQuotation, items: Sequence[SalesQuotationItem
     ]
     parts = [
         *([intro] if intro else []),
-        f"Aapki quotation {quotation.quotation_number}:",
+        f"Aapki quotation {reference or quotation.quotation_number}:",
         _fit(rows, MAX_TEXT - 400, "\n", "... aur {n} items"),
         f"Total: {money(quotation.total_amount)}",
         f"Ye rate {valid_until_text(quotation.valid_until, tz)} tak valid hai.",
@@ -77,8 +77,8 @@ def items_line(items: Sequence[SalesQuotationItem]) -> str:
 
 
 def template_parameters(quotation: SalesQuotation, items: Sequence[SalesQuotationItem], retailer_name: str,
-                        tz: ZoneInfo) -> list[str]:
-    return template_values(retailer_name[:100], quotation.quotation_number, items_line(items),
+                        tz: ZoneInfo, *, reference: str | None = None) -> list[str]:
+    return template_values(retailer_name[:100], reference or quotation.quotation_number, items_line(items),
                            money(quotation.total_amount), valid_until_text(quotation.valid_until, tz))
 
 

@@ -6,7 +6,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-WhatsAppTemplate = Literal["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER"]
+WhatsAppTemplate = Literal["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER", "CHOOSE_DISTRIBUTOR"]
 
 
 class Settings(BaseSettings):
@@ -164,6 +164,12 @@ class Settings(BaseSettings):
     KIPPS_PAYMENT_REMINDER_TEMPLATE_EN: str | None = None
     KIPPS_PAYMENT_REMINDER_TEMPLATE_HI: str | None = None
     KIPPS_PAYMENT_REMINDER_TEMPLATE_HINGLISH: str | None = None
+    # Three variables: retailer name, what was asked for, numbered distributors.
+    # Needed for a WhatsApp number that several distributors share.
+    KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE: str | None = None
+    KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE_EN: str | None = None
+    KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE_HI: str | None = None
+    KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE_HINGLISH: str | None = None
     # Which agent belongs to which distributor is stored in whatsapp_channels
     # (python -m src.cli connect-whatsapp). These two settings are one more
     # link, for a distributor and agent that have no row there.

@@ -86,6 +86,27 @@ def connected(session: Session) -> list[tuple[UUID, UUID]]:
     return links
 
 
+def shared_agents(session: Session) -> dict[UUID, list[UUID]]:
+    """Agents that several distributors can share, with their connected distributors."""
+    found: dict[UUID, list[UUID]] = {}
+    for agent, distributor_id in session.exec(
+        select(WhatsAppChannel.agent_uuid, WhatsAppChannel.distributor_id)
+        .join(Distributor, Distributor.id == WhatsAppChannel.distributor_id)
+        .where(WhatsAppChannel.status == S.CONNECTED.value, WhatsAppChannel.shared, Distributor.is_active)
+    ).all():
+        found.setdefault(agent, []).append(distributor_id)
+    return found
+
+
+def with_sender(session: Session, distributor_id: UUID, reference: str) -> str:
+    """A quotation or order number; on a shared number also whose it is: "QT-1 (Sharma Traders)"."""
+    row = _row(session, distributor_id)
+    if row is None or not row.shared or row.status != S.CONNECTED.value:
+        return reference
+    distributor = session.get(Distributor, distributor_id)
+    return f"{reference} ({(distributor.business_name or distributor.name)[:60]})"
+
+
 def agent_of(session: Session, distributor_id: UUID) -> UUID | None:
     row = _row(session, distributor_id)
     if row is not None:
@@ -141,7 +162,7 @@ def _save(session: Session, row: WhatsAppChannel, actor: Actor, action: str) -> 
     session.add(row)
     session.flush()
     audit(session, actor, row.distributor_id, f"whatsapp.{action}", "whatsapp_channel", row.id,
-          new_values={"status": row.status, "phone": row.phone, "agent_uuid": row.agent_uuid})
+          new_values={"status": row.status, "phone": row.phone, "agent_uuid": row.agent_uuid, "shared": row.shared})
 
 
 def _phone(raw: str) -> str:
@@ -166,10 +187,14 @@ def request_connection(session: Session, distributor_id: UUID, phone: str, *, ac
 
 
 def connect(session: Session, distributor_id: UUID, agent_uuid: UUID, *, phone: str | None = None,
-            actor: Actor = SYSTEM_ACTOR) -> None:
-    """Administrators only (src/cli.py): link an agent to a distributor."""
+            shared: bool = False, actor: Actor = SYSTEM_ACTOR) -> None:
+    """
+    Administrators only (src/cli.py): link an agent to a distributor. With
+    `shared`, other distributors connected as shared can use the same agent.
+    """
     e164 = _phone(phone) if phone else None
-    taken = ConflictError("AGENT_IN_USE", "This agent belongs to another distributor; disconnect that one first")
+    taken = ConflictError("AGENT_IN_USE", "This agent belongs to another distributor; disconnect that one first, "
+                          "or connect both as shared")
     try:
         with atomic(session):
             distributor = session.get(Distributor, distributor_id)
@@ -178,8 +203,14 @@ def connect(session: Session, distributor_id: UUID, agent_uuid: UUID, *, phone: 
             configured = _configured(session)
             if configured and configured[1] == agent_uuid and configured[0] != distributor_id:
                 raise taken
+            others = session.exec(select(WhatsAppChannel.shared).where(
+                WhatsAppChannel.agent_uuid == agent_uuid, WhatsAppChannel.distributor_id != distributor_id)
+                .with_for_update()).all()
+            if others and not (shared and all(others)):
+                raise taken
             row = _row(session, distributor_id, lock=True) or WhatsAppChannel(distributor_id=distributor_id)
             row.agent_uuid, row.status, row.connected_at = agent_uuid, S.CONNECTED.value, utc_now()
+            row.shared = shared
             row.phone = e164 or row.phone
             _save(session, row, actor, "connected")
     except IntegrityError:
@@ -196,5 +227,5 @@ def disconnect(session: Session, distributor_id: UUID, *, actor: Actor) -> None:
         row = row or WhatsAppChannel(distributor_id=distributor_id)
         if row.status == S.DISABLED.value:
             return
-        row.agent_uuid, row.connected_at, row.status = None, None, S.DISABLED.value
+        row.agent_uuid, row.connected_at, row.status, row.shared = None, None, S.DISABLED.value, False
         _save(session, row, actor, "disconnected")

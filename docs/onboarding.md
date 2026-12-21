@@ -67,4 +67,5 @@ The migration `a7d3e5f10b42` only adds columns and one table. Distributors that 
 - **Verify emails and phone numbers.** Nothing does this today: it needs an email provider and an SMS or WhatsApp OTP provider. Password reset by email needs the same.
 - **Share the rate limits.** They are counted in each API process (`AUTH_RATE_LIMIT_PER_MINUTE`). With several processes, use a shared store or the load balancer.
 - **Separate Kipps workspaces.** There is one contact per phone number in a workspace. If a shop buys from two distributors, its Kipps contact shows whichever was updated last. Prices, quotations and orders in VyapaarSaathi are not affected.
+- **Shared numbers.** An administrator can let several distributors share one WhatsApp number (`connect-whatsapp --shared`). The retailer is then asked which distributor an order is for. See the backend README.
 - **Approve templates for every number.** Each connected WhatsApp number needs the templates, under the same names.

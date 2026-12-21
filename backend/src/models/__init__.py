@@ -24,6 +24,7 @@ from src.models.message import (
     MessageSenderType,
     MessageType,
 )
+from src.models.shared_number_message import SharedMessageStatus, SharedNumberMessage
 from src.models.whatsapp_channel import ChannelStatus, WhatsAppChannel
 from src.models.webhook_event import WebhookEvent, WebhookEventStatus
 from src.models.audit_log import ActorType, AuditLog
@@ -66,6 +67,8 @@ __all__ = [
     "OnboardingStep",
     "ChannelStatus",
     "WhatsAppChannel",
+    "SharedMessageStatus",
+    "SharedNumberMessage",
     "User",
     "UserRole",
     "Retailer",

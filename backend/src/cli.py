@@ -12,7 +12,7 @@ Operator CLI.
     .venv/bin/python -m src.cli kipps-setup --apply    # create the missing custom fields and tags
 
     .venv/bin/python -m src.cli whatsapp-channels      # who is connected, who is waiting
-    .venv/bin/python -m src.cli connect-whatsapp --distributor-id <uuid> --agent-uuid <uuid>
+    .venv/bin/python -m src.cli connect-whatsapp --distributor-id <uuid> --agent-uuid <uuid> [--shared]
     .venv/bin/python -m src.cli disconnect-whatsapp --distributor-id <uuid>
 
     .venv/bin/python -m src.cli simulate-inbound --distributor-id <uuid> \\
@@ -79,7 +79,8 @@ def _kipps_setup(apply: bool) -> None:
         sys.exit(f"{exc.code}: {exc.message}")
     agent = settings.KIPPS_WHATSAPP_AGENT_UUID
     templates = {f"KIPPS_{kind}_TEMPLATE{suffix}": expected
-                 for kind, expected in (("QUOTATION", 5), ("FOLLOWUP", 5), ("ORDER_CONFIRMED", 2), ("PAYMENT_REMINDER", 4))
+                 for kind, expected in (("QUOTATION", 5), ("FOLLOWUP", 5), ("ORDER_CONFIRMED", 2), ("PAYMENT_REMINDER", 4),
+                                        ("CHOOSE_DISTRIBUTOR", 3))
                  for suffix in ("", "_EN", "_HI", "_HINGLISH")}
     for label, expected in templates.items():
         name = getattr(settings, label)
@@ -93,7 +94,7 @@ def _kipps_setup(apply: bool) -> None:
             print(f"{label}={name}: {exc.code}: {exc.message}")
 
 
-def _connect_whatsapp(distributor_id: UUID, agent_uuid: UUID, phone: str | None) -> None:
+def _connect_whatsapp(distributor_id: UUID, agent_uuid: UUID, phone: str | None, shared: bool) -> None:
     """Link an agent to a distributor, after checking that it exists in our Kipps.AI workspace (read-only)."""
     from src.integrations.kipps.client import KippsClient
     from src.integrations.messaging import ProviderError
@@ -108,7 +109,7 @@ def _connect_whatsapp(distributor_id: UUID, agent_uuid: UUID, phone: str | None)
     finally:
         client.close()
     with session_scope() as session:
-        whatsapp_channel_service.connect(session, distributor_id, agent_uuid, phone=phone)
+        whatsapp_channel_service.connect(session, distributor_id, agent_uuid, phone=phone, shared=shared)
     print("connected")
 
 
@@ -119,10 +120,12 @@ def _list_channels() -> None:
     from src.services import whatsapp_channel_service
 
     with session_scope() as session:
+        shared = whatsapp_channel_service.shared_agents(session)
         for d in session.exec(select(Distributor).order_by(Distributor.created_at)).all():
             channel = whatsapp_channel_service.view(session, d.id)
             agent = whatsapp_channel_service.agent_of(session, d.id)
-            print(f"{d.id}  {channel.status:<13}  agent={agent or '-'}  number={channel.phone or '-'}  {d.business_name}")
+            print(f"{d.id}  {channel.status:<13}  agent={agent or '-'}  number={channel.phone or '-'}  "
+                  f"{d.business_name}{'  (shared)' if agent in shared else ''}")
 
 
 def _simulate_inbound(distributor_id: UUID, phone: str, text: str, base_url: str) -> None:
@@ -167,6 +170,8 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--distributor-id", required=True, type=UUID)
     c.add_argument("--agent-uuid", required=True, type=UUID)
     c.add_argument("--phone", help="the agent's WhatsApp number (default: as requested by the distributor)")
+    c.add_argument("--shared", action="store_true",
+                   help="several distributors use this number; the retailer is asked which one (connect each with --shared)")
     x = sub.add_parser("disconnect-whatsapp", help="stop receiving and sending for a distributor")
     x.add_argument("--distributor-id", required=True, type=UUID)
 
@@ -185,7 +190,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.command == "whatsapp-channels":
             return _list_channels()
         if args.command == "connect-whatsapp":
-            return _connect_whatsapp(args.distributor_id, args.agent_uuid, args.phone)
+            return _connect_whatsapp(args.distributor_id, args.agent_uuid, args.phone, args.shared)
         if args.command == "disconnect-whatsapp":
             from src.core.request_context import SYSTEM_ACTOR
             from src.services import whatsapp_channel_service

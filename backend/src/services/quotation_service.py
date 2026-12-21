@@ -53,6 +53,7 @@ from src.services import (
     order_service,
     outbound_message_service,
     quotation_texts,
+    whatsapp_channel_service,
 )
 from src.services.audit_service import audit
 from src.services.event_service import record_domain_event
@@ -126,17 +127,21 @@ def valid_until_text(session: Session, quotation: SalesQuotation) -> str:
     return quotation_texts.valid_until_text(quotation.valid_until, _tz(session, quotation.distributor_id))
 
 
+def _reference(session: Session, quotation: SalesQuotation) -> str:
+    return whatsapp_channel_service.with_sender(session, quotation.distributor_id, quotation.quotation_number)
+
+
 def text_of(session: Session, quotation: SalesQuotation, *, needs_approval: bool = False,
             intro: str | None = None) -> str:
     return quotation_texts.quotation_text(quotation, items_of(session, quotation.id),
                                           _tz(session, quotation.distributor_id),
-                                          needs_approval=needs_approval, intro=intro)
+                                          needs_approval=needs_approval, intro=intro, reference=_reference(session, quotation))
 
 
 def template_parameters(session: Session, quotation: SalesQuotation) -> list[str]:
     retailer = session.get(Retailer, quotation.retailer_id)
     return quotation_texts.template_parameters(quotation, items_of(session, quotation.id), retailer.name,
-                                               _tz(session, quotation.distributor_id))
+                                               _tz(session, quotation.distributor_id), reference=_reference(session, quotation))
 
 
 # --- helpers --------------------------------------------------------------------
