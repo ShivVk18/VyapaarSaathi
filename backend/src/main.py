@@ -20,6 +20,7 @@ from src.api.v1.quotations import inquiries_router, router as quotations_router
 from src.api.v1.retailer_pricing import router as retailer_pricing_router
 from src.api.v1.retailers import router as retailers_router
 from src.api.v1.stock_movements import router as stock_movements_router
+from src.api.v1.voice import router as voice_router
 from src.core.request_context import RequestContextMiddleware
 from src.services.exceptions import ServiceError
 from src.webhooks.router import router as webhooks_router
@@ -59,6 +60,7 @@ for router in (
     settings_router,
     dashboard_router,
     automation_router,
+    voice_router,
 ):
     app.include_router(router, prefix="/api/v1")
 

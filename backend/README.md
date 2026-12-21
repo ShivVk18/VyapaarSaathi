@@ -185,6 +185,10 @@ The Kipps agent answers customers itself. Its instructions must tell it never to
 
 Settings: `QUOTATION_VALIDITY_HOURS`, `QUOTATION_FOLLOWUP_ENABLED`, `QUOTATION_FOLLOWUP_DELAY_MINUTES` (see `.env.example`). A distributor overrides them with `quotation_validity_hours`, `quotation_followup_enabled` and `quotation_followup_delay_minutes` in `PUT /api/v1/notification-settings/`.
 
+### Voice agent (Kipps.AI)
+
+A retailer can also phone the distributor's Kipps.AI voice agent. The agent calls `POST /api/v1/voice/quote` and `POST /api/v1/voice/accept` with the `X-Voice-Key` header (`python -m src.cli voice-key --distributor-id <uuid>`) and reads out the `say` field of the answer. The key decides the distributor and the caller's number the retailer. A quotation made on a call is SENT, gets the WhatsApp follow-up, and accepting it creates a RECEIVED order for staff to confirm. Setup and the agent's instructions: `docs/voice-agent.md`.
+
 ### n8n workflow (optional)
 
 With `AUTOMATION_MODE=n8n`, an n8n workflow runs SAVE, ACTION and FOLLOW-UP for one distributor. The AI engine still checks and prices the quotation, then holds it and calls `N8N_WEBHOOK_URL` with the quotation's id. n8n calls back with the `X-Automation-Key` header:

@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     INBOUND_AUTO_PROCESS: bool = True
     # Per client address and webhook URL, per minute (in-process limiter).
     WEBHOOK_RATE_LIMIT_PER_MINUTE: int = Field(default=600, ge=1)
+    # Calls from Kipps.AI voice agents (api/v1/voice), per client address, per minute.
+    VOICE_RATE_LIMIT_PER_MINUTE: int = Field(default=120, ge=1)
     # Default region for phone numbers written without a country code.
     PHONE_DEFAULT_REGION: str = "IN"
     # Outbound provider: "none" stores replies without sending them (staff

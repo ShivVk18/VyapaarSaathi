@@ -144,6 +144,20 @@ def _simulate_inbound(distributor_id: UUID, phone: str, text: str, base_url: str
     print(response.status_code, response.text)
 
 
+def _voice_key(distributor_id: UUID, revoke: bool) -> None:
+    from src.core.request_context import SYSTEM_ACTOR
+    from src.services import voice_service
+
+    with session_scope() as session:
+        if revoke:
+            removed = voice_service.revoke_key(session, distributor_id, actor=SYSTEM_ACTOR)
+            return print("revoked" if removed else "this distributor has no voice key")
+        key = voice_service.issue_key(session, distributor_id, actor=SYSTEM_ACTOR)
+    print(f"X-Voice-Key: {key}\n"
+          "Put it in the header of both API Functions of the voice agent. It is shown only once; "
+          "running this again replaces it.")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -175,6 +189,10 @@ def main(argv: list[str] | None = None) -> None:
     x = sub.add_parser("disconnect-whatsapp", help="stop receiving and sending for a distributor")
     x.add_argument("--distributor-id", required=True, type=UUID)
 
+    v = sub.add_parser("voice-key", help="issue (or replace) the key a distributor's Kipps.AI voice agent sends")
+    v.add_argument("--distributor-id", required=True, type=UUID)
+    v.add_argument("--revoke", action="store_true", help="remove the key: the voice agent stops working")
+
     i = sub.add_parser("simulate-inbound", help="post a signed inbound message to a running API (demo, development)")
     i.add_argument("--distributor-id", required=True, type=UUID)
     i.add_argument("--from", dest="phone", required=True)
@@ -191,6 +209,8 @@ def main(argv: list[str] | None = None) -> None:
             return _list_channels()
         if args.command == "connect-whatsapp":
             return _connect_whatsapp(args.distributor_id, args.agent_uuid, args.phone, args.shared)
+        if args.command == "voice-key":
+            return _voice_key(args.distributor_id, args.revoke)
         if args.command == "disconnect-whatsapp":
             from src.core.request_context import SYSTEM_ACTOR
             from src.services import whatsapp_channel_service

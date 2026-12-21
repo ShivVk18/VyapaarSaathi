@@ -24,6 +24,7 @@ from src.models.message import (
     MessageSenderType,
     MessageType,
 )
+from src.models.voice_key import VoiceKey
 from src.models.shared_number_message import SharedMessageStatus, SharedNumberMessage
 from src.models.whatsapp_channel import ChannelStatus, WhatsAppChannel
 from src.models.webhook_event import WebhookEvent, WebhookEventStatus
@@ -133,4 +134,5 @@ __all__ = [
     "QuotationFollowUp",
     "FollowUpStatus",
     "CrmContact",
+    "VoiceKey",
 ]
