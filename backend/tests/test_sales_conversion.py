@@ -777,9 +777,12 @@ def test_kipps_sends_the_quotation_as_an_approved_template(client, session, head
     body, = bodies
     quotation, = quotes(session, shop)
     assert quotation.status.value == "SENT" and body["template_name"] == "vs_quotation" and body["to"] == PHONE
-    assert body["parameters"]["body_1"] == "Gupta Kirana" and body["parameters"]["body_2"] == quotation.quotation_number
-    assert body["parameters"]["body_3"] == "10 peti Coca-Cola 250ml, 5 peti Thums Up 250ml"
-    assert body["parameters"]["body_4"] == "₹3,550" and not any("\n" in v for v in body["parameters"].values())
+    # Kipps.AI makes a WhatsApp template component of each key: the values go as {"body": [...]}.
+    values = body["parameters"]["body"]
+    assert list(body["parameters"]) == ["body"] and len(values) == 5
+    assert values[0] == "Gupta Kirana" and values[1] == quotation.quotation_number
+    assert values[2] == "10 peti Coca-Cola 250ml, 5 peti Thums Up 250ml"
+    assert values[3] == "₹3,550" and not any("\n" in v for v in values)
 
 
 @pytest.mark.parametrize("template", ["vs_order_confirmed", None])
@@ -812,7 +815,7 @@ def test_confirming_an_order_sends_its_template_once(client, session, headers, s
     drain(session)
     sent = [b for b in bodies if b["template_name"] != "vs_quotation"]
     assert [(b["template_name"], b["to"], b["parameters"]) for b in sent] == ([
-        ("vs_order_confirmed", PHONE, {"body_1": "Gupta Kirana", "body_2": order.order_number})] if template else [])
+        ("vs_order_confirmed", PHONE, {"body": ["Gupta Kirana", order.order_number]})] if template else [])
 
 
 @pytest.mark.parametrize("kind", ["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER"])

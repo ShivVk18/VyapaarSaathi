@@ -166,7 +166,7 @@ API reference: https://backend.kipps.ai/api/docs/. Operations used:
 | Find, read, create, update a contact | `GET`, `POST /api/v1/contacts/contacts/`; `GET`, `PATCH /api/v1/contacts/contacts/{id}/` |
 | Set up fields and tags (CLI only) | `GET`, `POST /api/v1/contacts/custom-fields/` and `/api/v1/contacts/tags/` |
 | Receive messages | `GET /integrations/whatsapp-conversation-by-number/` |
-| Send a quotation or follow-up | `GET /integrations/external/whatsapp/template-fields/`, `POST /integrations/external/whatsapp/send-template/` |
+| Send a quotation or follow-up | `GET /integrations/external/whatsapp/template-fields/`, `POST /integrations/whatsapp-agent/send-template/` |
 
 1. In Kipps.AI, connect a WhatsApp number to an agent.
 2. Create two UTILITY templates with the five variables and texts in `src/services/quotation_texts.py`, and wait for approval.

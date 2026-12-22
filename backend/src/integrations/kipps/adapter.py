@@ -2,7 +2,8 @@
 Kipps.AI as a MessagingProvider.
 
 What the documentation supports (checked 2026-12-17):
-  - template sends:      yes, POST /integrations/external/whatsapp/send-template/
+  - template sends:      yes, POST /integrations/whatsapp-agent/send-template/
+                         (the documented external/ path refuses API keys)
   - free-form text:      no API. Kipps sends session text only as its own
                          agent's reply or from a person in its Inbox.
   - delivery receipts:   no API for individual messages.
@@ -14,10 +15,12 @@ UNSUPPORTED and visible to staff, instead of being sent through an
 undocumented call. Quotations and follow-ups carry an approved template and
 are sent with it.
 
-Template variables: the spec gives `parameters` no schema. The documented
-GET .../template-fields/ lists the fields a template takes, in order, so a
-positional list is sent as {field name: value}. This mapping has not been
-confirmed against a live template send yet.
+Template variables: the spec gives `parameters` no schema. Kipps.AI turns
+each key of `parameters` into a WhatsApp template component of that type, so
+the values go as {"body": [v1, v2, ...]} (confirmed live 2026-12-22: Meta
+accepted the request and answered about the number, not the format). GET
+.../template-fields/ names the fields ("body_1", "header_1"...), which says
+how many values a template takes and which component each belongs to.
 """
 
 from typing import Any
@@ -54,7 +57,8 @@ class KippsMessagingProvider:
         bound._fields = self._agent_fields.setdefault(bound._agent_uuid, {})
         return bound
 
-    def _named_parameters(self, template_name: str, values: list[str]) -> dict[str, str]:
+    def _component_parameters(self, template_name: str, values: list[str]) -> dict[str, list[str]]:
+        """Positional values -> {"body": [...]} (or "header" too), in the template's field order."""
         names = self._fields.get(template_name)
         if names is None:
             fields = self.client.template_fields(template_name, self._agent_uuid or None)
@@ -63,7 +67,10 @@ class KippsMessagingProvider:
             self._fields.pop(template_name, None)  # the template may be corrected and re-synced
             raise ProviderError("KIPPS_TEMPLATE_MISMATCH",
                                 f"template has {len(names)} fields, {len(values)} values given", retryable=False)
-        return dict(zip(names, values, strict=True))
+        components: dict[str, list[str]] = {}
+        for name, value in zip(names, values, strict=True):
+            components.setdefault(name.rsplit("_", 1)[0].lower() if "_" in name else "body", []).append(value)
+        return components
 
     def send_text(self, *, to_phone: str, text: str, idempotency_key: str) -> SendResult:
         raise UnsupportedByProvider(
@@ -77,7 +84,7 @@ class KippsMessagingProvider:
             template_name=template_name,
             to=to_phone,
             agent_uuid=UUID(self._agent_uuid) if self._agent_uuid else None,
-            parameters=self._named_parameters(template_name, parameters) if isinstance(parameters, list) else parameters,
+            parameters=self._component_parameters(template_name, parameters) if isinstance(parameters, list) else parameters,
         )
         self.client.send_template(request)
         # The documented response is an untyped object: nothing is read from it.

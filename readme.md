@@ -58,7 +58,7 @@ flowchart LR
 | Kipps feature | What we use it for | Kipps API |
 |---|---|---|
 | **WhatsApp agent** | Receives customers' messages on the distributor's number | `GET /integrations/whatsapp-conversation-by-number/` |
-| **WhatsApp templates** | Sends the quotation and the reminder | `GET /integrations/external/whatsapp/template-fields/`<br>`POST /integrations/external/whatsapp/send-template/` |
+| **WhatsApp templates** | Sends the quotation and the reminder | `GET /integrations/external/whatsapp/template-fields/`<br>`POST /integrations/whatsapp-agent/send-template/` |
 | **CMS contacts** | One contact for each shop, found by phone number | `GET`, `POST /api/v1/contacts/contacts/`<br>`GET`, `PATCH /api/v1/contacts/contacts/{id}/` |
 | **CMS custom fields** | Last inquiry, quotation number, total, status, follow-up and order number | `GET`, `POST /api/v1/contacts/custom-fields/` |
 | **CMS tags** | Sales stage: `sales_inquiry`, `quotation_sent`, `quotation_accepted`, `quotation_rejected`, `quotation_expired`, `order_converted` | `GET`, `POST /api/v1/contacts/tags/` |

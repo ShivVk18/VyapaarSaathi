@@ -10,7 +10,7 @@ Kipps.AI client (httpx.MockTransport) and webhook rate limiting.
 import json
 import time
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -484,9 +484,35 @@ def test_kipps_auth_header_and_send_template_body():
         template_name="order_update", to="+919876543210", parameters={"1": "ORD-1"}))
     [request] = seen
     assert request.headers["Authorization"] == "Api-Key kipps_secret_value"
-    assert request.url.path == "/integrations/external/whatsapp/send-template/"
+    # Not the documented external/ path: it refuses API keys (500 "User is not authenticated.").
+    assert request.url.path == "/integrations/whatsapp-agent/send-template/"
     assert json.loads(request.content) == {"template_name": "order_update", "to": "+919876543210",
                                            "parameters": {"1": "ORD-1"}}
+
+
+def test_a_whatsapp_refusal_keeps_only_its_code():
+    body = {"error": "{'error': {'message': '(#131037) WhatsApp provided number needs display name approval', "
+                     "'to': '+919876543210'}}"}
+    with pytest.raises(ProviderError) as exc:
+        kipps(lambda r: httpx.Response(400, json=body)).send_template(
+            ExternalWhatsAppSendTemplateRequest(template_name="t", to="+919876543210", parameters={"body": ["x"]}))
+    assert exc.value.code == "KIPPS_REQUEST_REJECTED" and not exc.value.retryable
+    assert exc.value.message == "Kipps.AI returned 400 (WhatsApp error 131037)" and "9876543210" not in str(exc.value)
+
+
+def test_header_and_body_values_go_to_their_components():
+    seen = []
+
+    def handler(request: httpx.Request):
+        if request.url.path.endswith("template-fields/"):
+            return httpx.Response(200, json=[{"name": n, "label": "", "type": "text", "required": True}
+                                             for n in ("header_1", "body_1", "body_2")])
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    KippsMessagingProvider(kipps(handler), agent_uuid=str(uuid4())).send_template(
+        to_phone="+919876543210", template_name="t", parameters=["Hi", "a", "b"], idempotency_key="k")
+    assert seen[0]["parameters"] == {"header": ["Hi"], "body": ["a", "b"]}
 
 
 def test_kipps_lists_agents_and_validates_schema():
