@@ -58,7 +58,7 @@ flowchart LR
 | Kipps feature | What we use it for | Kipps API |
 |---|---|---|
 | **WhatsApp agent** | Receives customers' messages on the distributor's number | `GET /integrations/whatsapp-conversation-by-number/` |
-| **WhatsApp templates** | Sends the quotation and the reminder | `GET /integrations/external/whatsapp/template-fields/`<br>`POST /integrations/external/whatsapp/send-template/` |
+| **WhatsApp templates** | Sends the quotation and the reminder | `GET /integrations/external/whatsapp/template-fields/`<br>`POST /integrations/whatsapp-agent/send-template/` |
 | **CMS contacts** | One contact for each shop, found by phone number | `GET`, `POST /api/v1/contacts/contacts/`<br>`GET`, `PATCH /api/v1/contacts/contacts/{id}/` |
 | **CMS custom fields** | Last inquiry, quotation number, total, status, follow-up and order number | `GET`, `POST /api/v1/contacts/custom-fields/` |
 | **CMS tags** | Sales stage: `sales_inquiry`, `quotation_sent`, `quotation_accepted`, `quotation_rejected`, `quotation_expired`, `order_converted` | `GET`, `POST /api/v1/contacts/tags/` |
@@ -183,9 +183,9 @@ More than 900 tests cover the sales flow, the n8n API, duplicate and simultaneou
 
 ## Current limits
 
-- **Tested live:** receiving WhatsApp messages through Kipps, updating a Kipps contact, the n8n workflow, and orders. **Not yet tested live:** sending our quotation and reminder as real WhatsApp templates, which are waiting for Meta's approval. Until then sending is simulated.
+- **Tested live (23 Dec 2026, on a real WhatsApp number):** receiving messages through Kipps; the quotation, follow-up and order-confirmed templates in Hinglish, English and Hindi; "haan" turning a quotation into an order; staff approval and confirmation; Kipps contact tags and fields; the voice agent endpoints. The n8n workflow was tested live earlier and is optional.
 - Kipps documents no webhook for incoming messages, so the backend checks for new ones every 5 seconds.
-- Kipps sends only approved templates through its API. Free-text replies, such as clarifying questions and order confirmations, are stored for staff to send.
+- **Kipps sends only approved templates through its API; it documents no way to send free text.** So every complete order or price request is answered with the quotation template, and the retailer's "haan" places the order. Replies that are not templates do not reach WhatsApp: questions about an unclear or unknown product, stock shortages, requests for a lower rate (handed to a person), and acknowledgements such as "order cancelled". They are stored in the conversation on the dashboard, and staff answer them from the Kipps inbox. A generic approved template carrying the reply text would close this gap.
 - A distributor can sign up alone, but an administrator links its WhatsApp number, because Kipps has no API for a distributor to prove it owns an agent. Email addresses and phone numbers are not verified, and there is no password reset by email yet.
 - The shop must already be a registered retailer. Other numbers are listed in Settings, so the distributor can add them. Voice notes and images go to a person.
 - Quotations appear in the conversation, the API and Kipps, but have no page of their own in the dashboard yet.

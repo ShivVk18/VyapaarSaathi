@@ -234,8 +234,8 @@ def test_kipps_sends_the_question_as_a_template(client, session, shared, kipps_a
     poll()
     [body] = sent
     assert (body["template_name"], body["to"], body["agent_uuid"]) == (name, SHOP, str(a.agent))
-    assert body["parameters"]["body_1"] == "Gupta Kirana"
-    assert body["parameters"]["body_3"] == "1) Sharma Traders, 2) Verma Agency"
+    assert body["parameters"]["body"][0] == "Gupta Kirana"
+    assert body["parameters"]["body"][2] == "1) Sharma Traders, 2) Verma Agency"
 
 
 def test_a_question_that_cannot_be_sent_is_recorded(session, shared, kipps_api, poll, kipps_client, monkeypatch):  # noqa: F811

@@ -51,7 +51,7 @@ class ExternalWhatsAppTemplateField(_Response):
 
 class ExternalWhatsAppSendTemplateRequest(_Request):
     """
-    POST /integrations/external/whatsapp/send-template/
+    POST /integrations/whatsapp-agent/send-template/ (the external/ path takes the same body)
     (schema ExternalWhatsAppSendTemplateRequestRequest).
 
     `parameters` and `template_components` have no schema in the spec; they

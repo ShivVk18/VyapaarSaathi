@@ -9,7 +9,7 @@ Operations used (OpenAPI: https://backend.kipps.ai/api/schema/):
     GET  /integrations/external/whatsapp/agents/
     GET  /integrations/external/whatsapp/templates/?agent_uuid=
     GET  /integrations/external/whatsapp/template-fields/?template_id=&agent_uuid=
-    POST /integrations/external/whatsapp/send-template/
+    POST /integrations/whatsapp-agent/send-template/      template send (see send_template)
     GET  /integrations/whatsapp-conversation-by-number/?agent=    incoming messages (kipps_poller)
     GET  /api/v1/contacts/contacts/?search=              find a contact by phone
     GET  /api/v1/contacts/contacts/{id}/
@@ -19,9 +19,11 @@ Operations used (OpenAPI: https://backend.kipps.ai/api/schema/):
     GET, POST /api/v1/contacts/tags/                     set-up only
 
 The key is never logged or put into an error message. Errors never carry
-the response body (it may echo recipient data); only the HTTP status.
+the response body (it may echo recipient data); only the HTTP status and,
+for a send, WhatsApp's numeric error code (e.g. 131037).
 """
 
+import re
 from typing import Any
 
 import httpx
@@ -68,6 +70,10 @@ def classify_status(status_code: int) -> ProviderError:
                          status_code=status_code)
 
 
+# WhatsApp (Meta) errors that Kipps.AI passes on, e.g. "(#131037) WhatsApp provided number needs ...".
+_WHATSAPP_CODE = re.compile(r"\(#(\d{3,7})\)")
+
+
 class KippsClient:
     def __init__(self, *, api_key: str, base_url: str | None = None, timeout: float | None = None,
                  transport: httpx.BaseTransport | None = None) -> None:
@@ -89,7 +95,7 @@ class KippsClient:
     def close(self) -> None:
         self._client.close()
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    def _request(self, method: str, path: str, *, whatsapp_code: bool = False, **kwargs: Any) -> Any:
         try:
             response = self._client.request(method, path, **kwargs)
         except httpx.TimeoutException:
@@ -98,7 +104,12 @@ class KippsClient:
             raise ProviderError("KIPPS_UNREACHABLE", f"Kipps.AI unreachable: {type(exc).__name__}",
                                 retryable=True) from None
         if response.status_code >= 400:
-            raise classify_status(response.status_code)
+            error = classify_status(response.status_code)
+            found = _WHATSAPP_CODE.search(response.text) if whatsapp_code else None
+            if found:  # only the number: the body may echo the recipient
+                error = ProviderError(error.code, f"{error.message} (WhatsApp error {found.group(1)})",
+                                      retryable=error.retryable, status_code=error.status_code)
+            raise error
         try:
             return response.json()
         except ValueError:
@@ -133,8 +144,14 @@ class KippsClient:
                                                   params=params))
 
     def send_template(self, request: ExternalWhatsAppSendTemplateRequest) -> dict[str, Any]:
+        """
+        POST /integrations/whatsapp-agent/send-template/. The documented
+        /integrations/external/whatsapp/send-template/ takes the same body but
+        answers every API-key request with 500 "User is not authenticated."
+        (checked live 2026-12-22, two keys); this one sends.
+        """
         body = request.model_dump(mode="json", exclude_none=True)
-        data = self._request("POST", "/integrations/external/whatsapp/send-template/", json=body)
+        data = self._request("POST", "/integrations/whatsapp-agent/send-template/", json=body, whatsapp_code=True)
         if not isinstance(data, dict):
             raise ProviderError("KIPPS_BAD_RESPONSE", "Kipps.AI response is not an object", retryable=False)
         return data

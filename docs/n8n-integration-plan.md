@@ -193,7 +193,7 @@ n8n calls none of these. The backend client already implements them all.
 |---|---|
 | Intake | `GET /integrations/whatsapp-conversation-by-number/?agent=` |
 | SAVE | `GET`, `POST /api/v1/contacts/contacts/` and `PATCH …/{id}/` |
-| ACTION and FOLLOW-UP | `POST /integrations/external/whatsapp/send-template/` |
+| ACTION and FOLLOW-UP | `POST /integrations/whatsapp-agent/send-template/` |
 | Setup check | `GET /integrations/get-whatsapp-templates/`, `GET …/template-fields/` |
 
 **Not proven yet:** a real template send. `vyapaar_quotation` and `vyapaar_followup` were still waiting for Meta's approval at the last check, and Kipps does not document the format of `parameters`. Test one send before relying on it in the demo.

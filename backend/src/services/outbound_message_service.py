@@ -150,6 +150,15 @@ def _provider_for(session: Session, distributor_id: UUID) -> MessagingProvider:
     return provider_for_agent(whatsapp_channel_service.agent_of(session, distributor_id))
 
 
+def sends_templates_only() -> bool:
+    """
+    The configured provider reaches the retailer only with approved templates
+    (Kipps.AI): a free-text reply would be stored but never delivered.
+    """
+    provider = get_messaging_provider()
+    return provider.name != "none" and not provider.supports_text
+
+
 def provider_for_agent(agent_uuid: UUID | None) -> MessagingProvider:
     provider = get_messaging_provider()
     return provider.for_agent(agent_uuid) if isinstance(provider, KippsMessagingProvider) else provider

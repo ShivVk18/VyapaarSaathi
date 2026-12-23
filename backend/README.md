@@ -166,7 +166,7 @@ API reference: https://backend.kipps.ai/api/docs/. Operations used:
 | Find, read, create, update a contact | `GET`, `POST /api/v1/contacts/contacts/`; `GET`, `PATCH /api/v1/contacts/contacts/{id}/` |
 | Set up fields and tags (CLI only) | `GET`, `POST /api/v1/contacts/custom-fields/` and `/api/v1/contacts/tags/` |
 | Receive messages | `GET /integrations/whatsapp-conversation-by-number/` |
-| Send a quotation or follow-up | `GET /integrations/external/whatsapp/template-fields/`, `POST /integrations/external/whatsapp/send-template/` |
+| Send a quotation or follow-up | `GET /integrations/external/whatsapp/template-fields/`, `POST /integrations/whatsapp-agent/send-template/` |
 
 1. In Kipps.AI, connect a WhatsApp number to an agent.
 2. Create two UTILITY templates with the five variables and texts in `src/services/quotation_texts.py`, and wait for approval.
@@ -218,7 +218,7 @@ Set `MESSAGING_PROVIDER=console` (sending is simulated) and `GENERIC_WEBHOOK_SEC
 
 - Kipps.AI documents no webhook that forwards incoming WhatsApp messages, so they are polled. The response shape is undocumented and was taken from a live response; entries that do not match it are skipped with a warning. A signed relay can still post to `POST /api/v1/webhooks/generic/{distributor_id}`.
 - The poller covers one agent and one distributor. Images and voice notes go to a person.
-- Kipps.AI sends approved templates only. Clarifying questions and other free-text replies are stored as UNSUPPORTED for staff.
+- Kipps.AI sends approved templates only. Every complete order or price request is therefore answered with the quotation template (`outbound_message_service.sends_templates_only`), which "haan" accepts. Clarifying questions and other free-text replies are stored as UNSUPPORTED for staff.
 - Kipps.AI documents no delivery receipts: SENT means Kipps.AI accepted the message, not that it was read.
 - `send-template` does not document the shape of `parameters`. They are sent as `{field name: value}` using the documented template fields; check this with the first live send.
 - There is one Kipps key per deployment, so all distributors on it share a workspace, and a shop that buys from two of them has one Kipps contact for both.
