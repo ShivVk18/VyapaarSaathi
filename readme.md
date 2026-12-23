@@ -185,7 +185,7 @@ More than 900 tests cover the sales flow, the n8n API, duplicate and simultaneou
 
 - **Tested live:** receiving WhatsApp messages through Kipps, updating a Kipps contact, the n8n workflow, and orders. **Not yet tested live:** sending our quotation and reminder as real WhatsApp templates, which are waiting for Meta's approval. Until then sending is simulated.
 - Kipps documents no webhook for incoming messages, so the backend checks for new ones every 5 seconds.
-- Kipps sends only approved templates through its API. Free-text replies, such as clarifying questions and order confirmations, are stored for staff to send.
+- Kipps sends only approved templates through its API. So every complete order or price request is answered with the quotation template, and the retailer's "haan" places the order. Other free-text replies, such as clarifying questions, are stored for staff to send.
 - A distributor can sign up alone, but an administrator links its WhatsApp number, because Kipps has no API for a distributor to prove it owns an agent. Email addresses and phone numbers are not verified, and there is no password reset by email yet.
 - The shop must already be a registered retailer. Other numbers are listed in Settings, so the distributor can add them. Voice notes and images go to a person.
 - Quotations appear in the conversation, the API and Kipps, but have no page of their own in the dashboard yet.

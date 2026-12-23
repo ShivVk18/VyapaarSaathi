@@ -785,6 +785,69 @@ def test_kipps_sends_the_quotation_as_an_approved_template(client, session, head
     assert values[3] == "₹3,550" and not any("\n" in v for v in values)
 
 
+@pytest.fixture()
+def templates_only(session, shop, monkeypatch) -> list[dict]:
+    """Kipps.AI: approved templates only. Returns the send-template bodies."""
+    whatsapp_channel_service.connect(session, shop.did, uuid4())
+    bodies: list[dict] = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("template-fields/"):
+            return httpx.Response(200, json=[{"name": f"body_{n}", "label": "", "type": "text", "required": True}
+                                             for n in range(1, 6)])
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    provider = KippsMessagingProvider(KippsClient(api_key="k", base_url="https://kipps.test",
+                                                  transport=httpx.MockTransport(api)))
+    monkeypatch.setattr(outbound_message_service, "get_messaging_provider", lambda: provider)
+    monkeypatch.setattr(settings, "KIPPS_QUOTATION_TEMPLATE", "vs_quotation")
+    return bodies
+
+
+def test_with_templates_only_a_plain_order_is_answered_with_a_quotation(client, session, shop, templates_only):
+    """A free-text order summary could not reach the retailer; the quotation template does."""
+    say(client, shop, "2 peti Thums Up bhejo")
+    drain(session)
+    quotation, = quotes(session, shop)
+    body, = templates_only
+    assert quotation.status.value == "SENT" and quotation.total_amount == Decimal("500.00")
+    assert body["template_name"] == "vs_quotation" and body["parameters"]["body"][1] == quotation.quotation_number
+    draft, = rows(session, OrderDraft, distributor_id=shop.did)
+    assert draft.quote_requested
+    assert [i.intent for i in rows(session, SalesInquiry, distributor_id=shop.did)] == ["ORDER"]
+
+    say(client, shop, "haan")
+    drain(session)
+    quotation, = quotes(session, shop)
+    order, = rows(session, Order, distributor_id=shop.did)
+    assert quotation.status.value == "CONVERTED" and quotation.converted_order_id == order.id
+    assert order.status.value == "RECEIVED" and order.total_amount == Decimal("500.00")
+
+
+def test_with_templates_only_a_price_request_takes_over_an_unfinished_order(client, session, shop, templates_only):
+    """An order waiting on a question is not quoted; a later price request is."""
+    say(client, shop, "3 peti Sprite bhejo")
+    drain(session)
+    assert quotes(session, shop) == [] and templates_only == []
+    say(client, shop, "10 peti Coca-Cola 250ml ka rate batao")
+    drain(session)
+    quotation, = quotes(session, shop)
+    assert quotation.status.value == "SENT" and quotation.total_amount == Decimal("2300.00")
+    assert len(templates_only) == 1
+    drafts = rows(session, OrderDraft, distributor_id=shop.did)
+    assert [d.status.value for d in drafts] == ["CANCELLED", "ACTIVE"]
+
+
+def test_with_templates_only_an_item_added_to_a_quotation_replaces_it(client, session, shop, templates_only):
+    say(client, shop, "2 peti Thums Up bhejo")
+    say(client, shop, "aur 10 peti Coca-Cola 250ml bhi")
+    drain(session)
+    first, second = quotes(session, shop)
+    assert first.status.value == "EXPIRED" and second.total_amount == Decimal("2800.00")
+    assert second.status.value == "SENT"
+
+
 @pytest.mark.parametrize("template", ["vs_order_confirmed", None])
 def test_confirming_an_order_sends_its_template_once(client, session, headers, shop, monkeypatch, template):
     """Only the confirmation by staff sends it, not the retailer's "haan"."""

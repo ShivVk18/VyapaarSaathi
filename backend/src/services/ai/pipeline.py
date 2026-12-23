@@ -379,9 +379,12 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
 
     # "10 peti Coke ka rate batao": the items go through the same draft an order
     # would (resolution, questions, validation), which ends in a quotation.
-    # An order the retailer is already building is left alone.
+    # An order the retailer is already building is left alone, unless the
+    # provider sends only templates: there every order is answered with a
+    # quotation, so a price request may take over the draft too.
+    templates_only = outbound_message_service.sends_templates_only()
     is_quote = False
-    if primary not in HUMAN_INTENTS and primary != Intent.CANCEL_ORDER and (draft is None or quoted):
+    if primary not in HUMAN_INTENTS and primary != Intent.CANCEL_ORDER and (draft is None or quoted or templates_only):
         quote_items = requested_items(text, u)
         if quote_items:
             is_quote = True
@@ -496,7 +499,12 @@ def _decide(session: Session, conversation: Conversation, message: Message, draf
             return _Outcome(EngineAction.HUMAN_HANDOFF, draft, DecisionOutcome.HUMAN_HANDOFF, REPLY_HANDOFF,
                             human_reason="decision check failed: " + "; ".join(decision.check_failures),
                             escalation=EscalationReason.DECISION_CHECK_FAILED)
-        if confirmable and draft.quote_requested and not result.questions:
+        if confirmable and (draft.quote_requested or templates_only) and not result.questions:
+            # With templates only, a plain order ("2 peti Coke bhejo") is
+            # quoted as well: the quotation template is the reply that reaches
+            # the retailer, and their "haan" accepts it.
+            draft.quote_requested = True
+            session.add(draft)
             outcome = _issue_quotation(session, conversation, draft)
             outcome.reply = _join(outcome.reply, followup)
             outcome.human_reason = "secondary intent needs staff" if human_followup else None
