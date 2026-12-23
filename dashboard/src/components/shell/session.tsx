@@ -1,6 +1,7 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
+import { useSyncExternalStore } from "react"
 
 import { authApi } from "@/lib/api/auth"
 import { qk } from "@/lib/api/keys"
@@ -22,9 +23,13 @@ export function useOnboarding() {
  * Whether the signed-in user holds a permission, per /auth/me. Used only to
  * hide actions the backend would refuse; the backend enforces every one.
  */
+const noSubscribe = () => () => {}
+
 export function useCan() {
   const { data } = useMe()
-  const perms = new Set(data?.permissions ?? [])
+  // The server renders without the user; until hydration ends the client must match it.
+  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false)
+  const perms = new Set(hydrated ? (data?.permissions ?? []) : [])
   return (permission: string) => perms.has(permission)
 }
 
