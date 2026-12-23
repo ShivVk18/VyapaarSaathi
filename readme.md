@@ -46,6 +46,10 @@ An example conversation:
 
 The same flow runs in English and in Hindi (Devanagari), in the retailer's own language.
 
+The real chat from a live test on the demo number (quotation, "haan", confirmation by the distributor):
+
+<img src="docs/images/whatsapp-flow.png" alt="Live WhatsApp chat: price request, instant acknowledgement, quotation QTN-000029, haan, order ORD-000024 confirmed" width="720">
+
 ## How it works
 
 <a id="workflow"></a>
