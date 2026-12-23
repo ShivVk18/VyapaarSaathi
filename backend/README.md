@@ -12,8 +12,9 @@ cp .env.example .env                     # then set DATABASE_URL and JWT_SECRET_
 .venv/bin/alembic upgrade head
 ```
 
-Never commit real secrets. `.env.example` lists every setting with a
-safe default or an empty placeholder.
+Never commit real secrets. `.env.example` lists the settings you are likely to
+change; every other setting has a default in `src/core/config.py` and can be
+added to `.env` by name.
 
 ## Processes
 

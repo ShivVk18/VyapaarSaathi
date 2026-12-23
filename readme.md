@@ -10,7 +10,7 @@ Built for the Kipps.AI Developer Hackathon, Season 2 (Sales track, idea #05: Sto
 
 | | |
 |---|---|
-| **Demo video** | **[Watch the demo](VIDEO_LINK_HERE)** |
+| **Demo video** | **[Watch the demo](https://drive.google.com/file/d/18bvXEzEjHSzmL14CddrbSEJfzkK2fMSK/view?usp=sharing)** |
 | **Repository** | https://github.com/ShivVk18/VyapaarSaathi |
 | **How we use Kipps.AI** | [Jump to the section](#how-we-use-kippsai) |
 | **Workflow** | [Diagrams](#workflow) |
@@ -161,14 +161,7 @@ uv sync --no-install-project
 cp .env.example .env
 ```
 
-Set these in `backend/.env`. Generate each secret with `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`.
-
-```
-DATABASE_URL=postgresql+psycopg://vyapaar_user:local_dev_password@localhost:5433/vyapaar_db
-JWT_SECRET_KEY=<a secret>
-GENERIC_WEBHOOK_SECRET=<another secret>
-MESSAGING_PROVIDER=console
-```
+In `backend/.env`, fill in `JWT_SECRET_KEY` and `GENERIC_WEBHOOK_SECRET` (generate each with `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`) and set `MESSAGING_PROVIDER=console` to try it without Kipps. For real WhatsApp, set `MESSAGING_PROVIDER=kipps`, `CRM_PROVIDER=kipps`, `KIPPS_API_KEY` and the two `KIPPS_*` ids; the template names are already filled in.
 
 `console` only simulates sending. Create the tables with `.venv/bin/alembic upgrade head`.
 

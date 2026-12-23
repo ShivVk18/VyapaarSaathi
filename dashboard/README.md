@@ -17,7 +17,7 @@ PYTHONPATH=. .venv/bin/alembic upgrade head
 JWT_SECRET_KEY=... .venv/bin/uvicorn src.main:app --port 8000
 
 # 2. Dashboard (this folder)
-cp .env.example .env.local          # set API_BASE_URL if the API isn't on :8000
+cp .env.example .env.local          # set API_BASE_URL if the API isn't on :8001
 npm install
 npm run dev                         # http://localhost:3000
 ```
