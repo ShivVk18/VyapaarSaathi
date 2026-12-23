@@ -33,11 +33,17 @@ export function Sidebar({
   return (
     <div className="flex h-full flex-col bg-sidebar">
       <div className={cn("flex h-14 items-center border-b px-3", collapsed ? "justify-center" : "justify-between")}>
-        <Link href="/dashboard" onClick={onNavigate} className="flex items-center gap-2 rounded-md px-1 font-semibold">
-          <span className="flex size-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-            VS
-          </span>
-          {collapsed ? <span className="sr-only">VyapaarSaathi</span> : <span className="text-sm">VyapaarSaathi</span>}
+        <Link href="/dashboard" onClick={onNavigate} className="flex items-center gap-2 rounded-md px-1">
+          {collapsed ? (
+            <span className="font-heading text-lg font-medium" aria-hidden="true">
+              V
+            </span>
+          ) : null}
+          {collapsed ? (
+            <span className="sr-only">VyapaarSaathi</span>
+          ) : (
+            <span className="font-heading text-lg font-medium tracking-[-0.015em]">VyapaarSaathi</span>
+          )}
         </Link>
         {!mobile && !collapsed && onToggleCollapsed ? (
           <Button variant="ghost" size="icon-sm" onClick={onToggleCollapsed} aria-label="Collapse sidebar">

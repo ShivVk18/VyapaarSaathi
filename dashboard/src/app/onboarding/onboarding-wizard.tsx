@@ -83,7 +83,7 @@ export function OnboardingWizard() {
           </Panel>
         ) : (
           <>
-            <h1 className="text-xl font-semibold tracking-tight">Set up {distributor.data.business_name}</h1>
+            <h1 className="font-heading text-[1.75rem] leading-tight font-medium tracking-[-0.02em]">Set up {distributor.data.business_name}</h1>
             <p className="mt-1 mb-5 text-sm text-muted-foreground">Your progress is saved. You can leave and continue any time.</p>
             <Steps onboarding={onboarding.data} />
           </>

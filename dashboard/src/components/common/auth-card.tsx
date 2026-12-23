@@ -1,11 +1,11 @@
 import { AlertCircleIcon } from "lucide-react"
+import Link from "next/link"
 
 export function Brand() {
   return (
-    <div className="flex items-center gap-2">
-      <span className="flex size-8 items-center justify-center rounded-md bg-primary text-sm font-bold text-primary-foreground">VS</span>
-      <span className="text-base font-semibold">VyapaarSaathi</span>
-    </div>
+    <Link href="/" className="inline-flex rounded-md font-heading text-2xl font-medium tracking-[-0.015em]">
+      VyapaarSaathi
+    </Link>
   )
 }
 
@@ -18,7 +18,7 @@ export function AuthCard({ title, description, children, footer }: { title: stri
           <Brand />
         </div>
         <div className="rounded-lg border bg-card p-6">
-          <h1 className="text-lg font-semibold">{title}</h1>
+          <h1 className="font-heading text-2xl font-medium tracking-[-0.015em]">{title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{description}</p>
           {children}
         </div>
