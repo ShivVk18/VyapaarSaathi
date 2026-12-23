@@ -115,6 +115,8 @@ def queue_reply(
     existing = find_by_key(session, conversation.distributor_id, idempotency_key)
     if existing is not None:
         return existing
+    if template_name is None and kind in HELP_KINDS and sends_templates_only():
+        template_name, template_parameters = _help_template(session, conversation)
     message = message_service.append_message(
         session, conversation, MessageContent(content=text[:4096]),
         direction=MessageDirection.OUTBOUND, sender_type=sender_type,
@@ -148,6 +150,28 @@ def _finish(session: Session, delivery: OutboundDelivery, status: DeliveryStatus
 def _provider_for(session: Session, distributor_id: UUID) -> MessagingProvider:
     """Real messages leave through the distributor's own WhatsApp agent, never another's."""
     return provider_for_agent(whatsapp_channel_service.agent_of(session, distributor_id))
+
+
+# Replies that only ask the retailer to try again: sent as the help template when free text cannot be.
+HELP_KINDS = frozenset({ReplyKind.CLARIFICATION, ReplyKind.FALLBACK, ReplyKind.TEXT})
+
+
+def _help_template(session: Session, conversation: Conversation) -> tuple[str | None, list[str] | None]:
+    """The help template and its values in the retailer's language, or (None, None) if none is set."""
+    from src.models.distributor import Distributor
+    from src.services import notification_service, quotation_texts
+
+    retailer = session.get(Retailer, conversation.retailer_id)
+    distributor = session.get(Distributor, conversation.distributor_id)
+    if retailer is None or distributor is None:
+        return None, None
+    language = notification_service.message_language(
+        retailer, notification_service.get_settings(session, conversation.distributor_id))
+    template = settings.whatsapp_template("HELP", language.value)
+    if not template:
+        return None, None
+    business = getattr(distributor, "business_name", None) or distributor.name
+    return template, quotation_texts.template_values(retailer.name[:100], business[:100])
 
 
 def sends_templates_only() -> bool:

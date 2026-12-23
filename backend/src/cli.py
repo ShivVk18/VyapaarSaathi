@@ -80,7 +80,7 @@ def _kipps_setup(apply: bool) -> None:
     agent = settings.KIPPS_WHATSAPP_AGENT_UUID
     templates = {f"KIPPS_{kind}_TEMPLATE{suffix}": expected
                  for kind, expected in (("QUOTATION", 5), ("FOLLOWUP", 5), ("ORDER_CONFIRMED", 2), ("PAYMENT_REMINDER", 4),
-                                        ("CHOOSE_DISTRIBUTOR", 3))
+                                        ("CHOOSE_DISTRIBUTOR", 3), ("HELP", 2))
                  for suffix in ("", "_EN", "_HI", "_HINGLISH")}
     for label, expected in templates.items():
         name = getattr(settings, label)

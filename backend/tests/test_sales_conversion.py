@@ -764,7 +764,7 @@ def test_kipps_sends_the_quotation_as_an_approved_template(client, session, head
     def api(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("template-fields/"):
             return httpx.Response(200, json=[{"name": f"body_{n}", "label": "", "type": "text", "required": True}
-                                             for n in range(1, 6)])
+                                             for n in range(1, 3 if "vs_help" in str(request.url) else 6)])
         bodies.append(json.loads(request.content))
         return httpx.Response(200, json={"ok": True})
 
@@ -794,7 +794,7 @@ def templates_only(session, shop, monkeypatch) -> list[dict]:
     def api(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("template-fields/"):
             return httpx.Response(200, json=[{"name": f"body_{n}", "label": "", "type": "text", "required": True}
-                                             for n in range(1, 6)])
+                                             for n in range(1, 3 if "vs_help" in str(request.url) else 6)])
         bodies.append(json.loads(request.content))
         return httpx.Response(200, json={"ok": True})
 
@@ -823,6 +823,17 @@ def test_with_templates_only_a_plain_order_is_answered_with_a_quotation(client, 
     order, = rows(session, Order, distributor_id=shop.did)
     assert quotation.status.value == "CONVERTED" and quotation.converted_order_id == order.id
     assert order.status.value == "RECEIVED" and order.total_amount == Decimal("500.00")
+
+
+def test_with_templates_only_an_unclear_message_gets_the_help_template(client, session, shop, templates_only, monkeypatch):
+    """Instead of a free-text "samajh nahi aaya" the provider cannot send, the help template goes out."""
+    monkeypatch.setattr(settings, "KIPPS_HELP_TEMPLATE", "vs_help")
+    say(client, shop, "what are the items")
+    drain(session)
+    body, = templates_only
+    assert body["template_name"] == "vs_help" and len(body["parameters"]["body"]) == 2
+    delivery = rows(session, OutboundDelivery, distributor_id=shop.did)[-1]
+    assert delivery.status.value == "SENT"
 
 
 def test_with_templates_only_a_price_request_takes_over_an_unfinished_order(client, session, shop, templates_only):
@@ -982,3 +993,12 @@ def test_confirming_a_draft_whose_order_waits(client, session, headers, shop, wa
     order, = rows(session, Order, distributor_id=shop.did)
     assert order.status.value == "PENDING_APPROVAL"
     assert rows(session, OrderDraft, distributor_id=shop.did)[0].status.value == "PENDING_APPROVAL"
+
+
+@pytest.mark.parametrize("text", ["4 carton maggi ka price btao", "4 carton maggi ka rate bta do", "4 carton maggi ka rate btaiye"])
+def test_short_spellings_of_batao_are_not_part_of_the_product(text):
+    from src.services.ai.quote_request import requested_items
+    from src.services.ai.rules import analyze
+
+    found = requested_items(text, analyze(text))
+    assert [(i.product_mention.lower(), str(i.quantity)) for i in found] == [("maggi", "4")]

@@ -20,7 +20,7 @@ _EXPLICIT = re.compile(r"\b(quotation|quotations|quote|quotes|kotation|kotesan|e
 # Words of the question itself, removed before items are extracted.
 _QUESTION_WORDS = re.compile(
     # Devanagari vowel signs are not \w, so the word boundary names the block.
-    r"(?<![\w\u0900-\u097F])(batao|bata\s+do|bata\s+dijiye|bata\s+dena|bataiye|bataye|batayein|bataen|bata|batana|padega|padegi|parega|lagega|lagenge|"
+    r"(?<![\w\u0900-\u097F])(batao|btao|btado|bta\s+do|btaiye|bata\s+do|bata\s+dijiye|bata\s+dena|bataiye|bataye|batayein|bataen|bata|batana|padega|padegi|parega|lagega|lagenge|"
     r"what|whats|what's|is|are|the|give|me|tell|kya|kitna|kitne|kitni|kitne\s+ka|quotation|quotations|quote|quotes|kotation|"
     r"estimate|chahiye|chaiye|rates?|price|prices|daam|bhav|bhaav|kimat|keemat|ka|ki|ke|hoga|hogi|doge|denge|dega|total|for|of|"
     r"बताओ|बताइए|बताइये|बताएं|बताना|बता|दो|दीजिए|पड़ेगा|लगेगा|क्या|कितना|कितने|कितनी|कोटेशन|रेट|दाम|भाव|कीमत|का|की|के|चाहिए|होगा|कुल)(?![\w\u0900-\u097F])",

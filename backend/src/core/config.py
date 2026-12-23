@@ -6,7 +6,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-WhatsAppTemplate = Literal["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER", "CHOOSE_DISTRIBUTOR"]
+WhatsAppTemplate = Literal["QUOTATION", "FOLLOWUP", "ORDER_CONFIRMED", "PAYMENT_REMINDER", "CHOOSE_DISTRIBUTOR", "HELP"]
 
 
 class Settings(BaseSettings):
@@ -169,6 +169,12 @@ class Settings(BaseSettings):
     # Three variables: retailer name, what was asked for, numbered distributors.
     # Needed for a WhatsApp number that several distributors share.
     KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE: str | None = None
+    # Reply to a message the AI could not act on, when only templates can be sent:
+    # "Namaste {{1}}, ... {{2}} ..." with the retailer's and the distributor's name.
+    KIPPS_HELP_TEMPLATE: str | None = None
+    KIPPS_HELP_TEMPLATE_EN: str | None = None
+    KIPPS_HELP_TEMPLATE_HI: str | None = None
+    KIPPS_HELP_TEMPLATE_HINGLISH: str | None = None
     KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE_EN: str | None = None
     KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE_HI: str | None = None
     KIPPS_CHOOSE_DISTRIBUTOR_TEMPLATE_HINGLISH: str | None = None

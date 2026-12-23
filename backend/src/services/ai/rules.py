@@ -104,7 +104,7 @@ _P = {
         r"\bbill\b.{0,15}\b(kitna|bhejo|chahiye|amount)\b",
     ],
     Intent.PRICE_ENQUIRY: [
-        r"\b(rate|price|daam|bhav|bhaav|mrp|kimat|keemat)\b.{0,25}\b(kya|kitna|kitne|batao|bata|bataiye|what|kya\s+hai)\b",
+        r"\b(rate|price|daam|bhav|bhaav|mrp|kimat|keemat)\b.{0,25}\b(kya|kitna|kitne|batao|btao|bata|bta|bataiye|btaiye|what|kya\s+hai)\b",
         r"\b(kya|what|kitna|kitne)\b.{0,15}\b(rate|price|bhav|bhaav|daam|mrp)\b",
         r"\b(kitne|kitna)\s+(ka|ki|ke)\s+(hai|h|he|diya|padega|milega)\b", r"\bhow\s+much\b",
     ],
@@ -529,7 +529,7 @@ class TextEvidence:
 _ENQUIRY_WORDS = frozenset({
     "hai", "he", "h", "kya", "kitna", "kitne", "kitni", "ka", "ki", "ke", "mein", "me", "main", "mai", "ko",
     "stock", "available", "uplabdh", "milega", "milegi", "milta", "milti", "milte", "rakhte", "ho", "rate",
-    "price", "daam", "bhav", "bhaav", "mrp", "kimat", "keemat", "batao", "bata", "bataiye", "what", "is", "the",
+    "price", "daam", "bhav", "bhaav", "mrp", "kimat", "keemat", "batao", "btao", "bata", "bta", "bataiye", "btaiye", "btado", "what", "is", "the",
     "do", "you", "have", "how", "much", "aapke", "apke", "aap", "tumhare", "tere", "paas", "pas", "abhi",
     "maal", "khatam", "aaya", "kaun", "konsa", "kaunsa", "which", "brand", "product", "item", "per", "wala",
     "wali", "wale", "a", "an", "of", "in", "for", "are", "any", "there", "?",
