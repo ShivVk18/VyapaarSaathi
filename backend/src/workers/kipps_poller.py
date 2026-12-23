@@ -22,6 +22,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from uuid import UUID
@@ -99,7 +100,12 @@ class KippsPoller:
     def run_forever(self) -> None:
         logger.info("Kipps poller started")
         while not self._stop.is_set():
-            self._stop.wait(self.step())
+            started = time.monotonic()
+            delay = self.step()
+            if self.failures == 0:
+                # The interval runs from the start of a check: Kipps takes ~2 s to answer one.
+                delay = max(0.0, delay - (time.monotonic() - started))
+            self._stop.wait(delay)
         logger.info("Kipps poller stopped")
 
     def stop(self, *_args) -> None:
