@@ -28,6 +28,7 @@ type Pending =
   | { kind: "cancel" }
   | { kind: "status"; to: OrderStatus }
   | { kind: "request-approval"; message: string }
+  | { kind: "override"; message: string }
   | { kind: "decide"; approvalId: string; approve: boolean }
   | null
 
@@ -74,6 +75,10 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
           return ordersApi.changeStatus(id, action.to)
         case "request-approval":
           return ordersApi.requestApproval(id, reason)
+        case "override": {
+          const approval = await ordersApi.requestApproval(id, reason || "Approved by owner over credit limit")
+          return approvalsApi.approve(approval.id)
+        }
         case "decide":
           return action.approve ? approvalsApi.approve(action.approvalId) : approvalsApi.reject(action.approvalId)
       }
@@ -88,7 +93,7 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
               ? `Order moved to ${humanize(action.to)}.`
               : action.kind === "request-approval"
                 ? "Approval requested. The owner will be notified."
-                : action.approve
+                : action.kind === "override" || action.approve
                   ? "Approved. The order is confirmed."
                   : "Rejected."
       toast.success(msg)
@@ -99,6 +104,11 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
     onError: (err, { action }) => {
       setPending(null)
       if (err instanceof ApiError && action.kind === "confirm" && err.status === 409) {
+        // An owner can approve an order over the credit limit directly, without a separate request.
+        if (err.code === "CREDIT_LIMIT_EXCEEDED" && can(PERM.approvalsDecide) && can(PERM.approvalsRequest)) {
+          setPending({ kind: "override", message: err.message })
+          return
+        }
         setBlocker(err)
         invalidate()
         return
@@ -330,6 +340,13 @@ function dialogProps(p: Pending, orderNumber?: string) {
         description: p.message,
         confirmLabel: "Request approval",
         reason: { label: "Reason for the owner", required: true, placeholder: "e.g. Regular customer, payment expected Friday" },
+      }
+    case "override":
+      return {
+        title: `${no} is over the credit limit`,
+        description: "Approve it anyway? The order is confirmed, stock is reserved and the amount is added to the retailer’s credit.",
+        confirmLabel: "Approve and confirm",
+        reason: { label: "Note", placeholder: "e.g. Regular customer, payment expected Friday" },
       }
     case "decide":
       return p.approve
