@@ -836,6 +836,21 @@ def test_with_templates_only_an_unclear_message_gets_the_help_template(client, s
     assert delivery.status.value == "SENT"
 
 
+def test_with_templates_only_a_repeat_of_a_recent_order_is_quoted_again(client, session, shop, templates_only):
+    """"Kya dobara bhejna hai?" cannot be sent as a template; the repeat gets a quotation to accept."""
+    say(client, shop, "2 peti Thums Up bhejo")
+    drain(session)
+    say(client, shop, "haan")
+    drain(session)
+    assert len(rows(session, Order, distributor_id=shop.did)) == 1
+
+    say(client, shop, "2 peti Thums Up bhejo")
+    drain(session)
+    assert [q.status.value for q in quotes(session, shop)].count("SENT") == 1
+    assert [b["template_name"] for b in templates_only] == ["vs_quotation", "vs_quotation"]
+    assert len(rows(session, Order, distributor_id=shop.did)) == 1
+
+
 def test_with_templates_only_a_price_request_takes_over_an_unfinished_order(client, session, shop, templates_only):
     """An order waiting on a question is not quoted; a later price request is."""
     say(client, shop, "3 peti Sprite bhejo")

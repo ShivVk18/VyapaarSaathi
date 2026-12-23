@@ -43,6 +43,8 @@ from src.services.event_service import record_domain_event
 from src.services.exceptions import ConflictError, InvalidInputError, NotFoundError, ServiceError
 from src.services.order_validation import (
     STOCK_ISSUES,
+    IssueCode,
+    Severity,
     LineInput,
     ValidationReport,
     stock_alternatives,
@@ -123,6 +125,14 @@ def evaluate(
         stated_price=Decimal(str(stated)) if stated is not None else None,
         acknowledged=set(acknowledged),
     )
+    from src.services.outbound_message_service import sends_templates_only
+    if sends_templates_only():
+        # The "send it again?" question cannot reach the retailer as a template.
+        # The draft ends in a quotation the retailer still has to accept, so a
+        # repeat of a recent order is only noted.
+        for issue in report.all_issues:
+            if issue.code == IssueCode.DUPLICATE_ORDER:
+                issue.severity = Severity.WARNING
     alternatives = {
         r.line_id: stock_alternatives(session, distributor_id, r, r.quantity)
         for r in report.lines
